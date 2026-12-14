@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
-    paths:
-      - 'MartIQ_source.zip'
-      - '.github/workflows/build-apk.yml'
 
 permissions:
   contents: read
@@ -36,6 +33,15 @@ jobs:
       - name: Generate Android files
         working-directory: MartIQ
         run: flutter create . --platforms=android --org com.martiq.app
+
+      - name: Configure release signing
+        working-directory: MartIQ
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: python3 tool/configure_signing.py
 
       - name: Install dependencies
         working-directory: MartIQ
