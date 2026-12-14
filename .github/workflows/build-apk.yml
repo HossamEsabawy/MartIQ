@@ -43,12 +43,12 @@ jobs:
 
       - name: Build APK
         working-directory: MartIQ
-        run: flutter build apk --release
+        run: flutter build apk --release --split-per-abi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MartIQ-APK
-          path: MartIQ/build/app/outputs/flutter-apk/app-release.apk
+          path: MartIQ/build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 14
