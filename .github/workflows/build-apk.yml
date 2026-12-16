@@ -66,6 +66,15 @@ jobs:
           grep -q ic_launcher_background $COLORS || sed -i 's|</resources>|    <color name="ic_launcher_background">#01123E</color>\n</resources>|' $COLORS
           cat $COLORS
           ls -l android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/mipmap-xxxhdpi
+      - name: Stamp version + build date
+        working-directory: MartIQ
+        run: |
+          CODE=$(grep -m1 '^version:' pubspec.yaml | sed 's/.*+//')
+          DATE=$(date -u +%Y-%m-%d)
+          sed -i "s/^const int appBuildNumber = .*/const int appBuildNumber = $CODE;/" lib/main.dart
+          sed -i "s/^const String appBuildDate = .*/const String appBuildDate = '$DATE';/" lib/main.dart
+          grep -n '^const int appBuildNumber\|^const String appBuildDate' lib/main.dart
+
       - name: Configure release signing
         working-directory: MartIQ
         env:
