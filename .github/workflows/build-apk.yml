@@ -84,6 +84,8 @@ jobs:
           grep -q 'xmlns:tools' $MAN || sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android"|<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"|' $MAN
           grep -q 'permission.DUMP' $MAN || sed -i 's|</manifest>|    <uses-permission android:name="android.permission.DUMP" tools:node="remove" />\n</manifest>|' $MAN
           grep -q 'allowBackup' $MAN || sed -i 's|android:icon="@mipmap/ic_launcher"|android:allowBackup="false" android:fullBackupContent="false" android:icon="@mipmap/ic_launcher"|' $MAN
+          sed -i 's|android:label="[^"]*"|android:label="MartIQ"|' $MAN
+          grep -o 'android:label="[^"]*"' $MAN
           cat $MAN
       - name: Install dependencies
         working-directory: MartIQ
