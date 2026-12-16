@@ -37,20 +37,55 @@ jobs:
         working-directory: MartIQ
         run: flutter create . --platforms=android --org com.martiq.app
 
-      - name: Launch theme (logo, light + dark)
+      - name: Launch theme (logo + MartIQ, follows the app theme)
         working-directory: MartIQ
         run: |
           R=android/app/src/main/res
           mkdir -p $R/values $R/values-night $R/drawable $R/drawable-night $R/drawable-nodpi
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#01123E</color>\n</resources>\n' > $R/values/colors.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F6F7F9</color>\n</resources>\n' > $R/values/colors.xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#01123E</color>\n</resources>\n' > $R/values-night/colors.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_logo" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background.xml
-          cp $R/drawable/launch_background.xml $R/drawable-night/launch_background.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values/styles.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values-night/styles.xml
-          # اللوجو: نفس أيقونة التطبيق، بمقاس ثابت مش متأثر بكثافة الشاشة
-          cp assets/splash_logo.png $R/drawable-nodpi/splash_logo.png
-          ls -l $R/drawable-nodpi/splash_logo.png
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_light" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background_light.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_dark" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background_dark.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchThemeLight" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background_light</item>\n    </style>\n    <style name="LaunchThemeDark" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background_dark</item>\n    </style>\n    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background_dark</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values/styles.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values-night/styles.xml
+          cp assets/splash_light.png $R/drawable-nodpi/splash_light.png
+          cp assets/splash_dark.png $R/drawable-nodpi/splash_dark.png
+          # MainActivity: تقرا وضع التطبيق من FlutterSharedPreferences قبل الرسم وتختار شاشة الانطلاق
+          MAIN=$(find android/app/src/main -name MainActivity.kt | head -1)
+          echo "MainActivity: $MAIN"
+          python3 - "$MAIN" <<'PYEOF'
+          import sys, io
+          kt = '''package com.martiq.app.martiq
+
+          import android.content.Context
+          import android.content.res.Configuration
+          import android.os.Bundle
+          import io.flutter.embedding.android.FlutterActivity
+
+          class MainActivity : FlutterActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  setTheme(if (appWantsDark()) R.style.LaunchThemeDark else R.style.LaunchThemeLight)
+                  super.onCreate(savedInstanceState)
+              }
+
+              // وضع التطبيق اللي المستخدم اختاره جوه التطبيق، ولو مش موجود نرجع لوضع الجهاز
+              private fun appWantsDark(): Boolean {
+                  val mode = try {
+                      getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                          .all.entries.firstOrNull { it.key.startsWith("flutter.theme_mode") }
+                          ?.value as? String
+                  } catch (e: Throwable) { null }
+                  return when (mode) {
+                      "dark" -> true
+                      "light" -> false
+                      else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                  }
+              }
+          }
+          '''
+          io.open(sys.argv[1], 'w', encoding='utf-8').write(kt)
+          PYEOF
+          head -5 "$MAIN"
           echo 'launch theme written'
 
       - name: App icon
