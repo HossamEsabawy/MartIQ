@@ -54,18 +54,6 @@ jobs:
           echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxzdHlsZSBuYW1lPSJMYXVuY2hUaGVtZSIgcGFyZW50PSJAYW5kcm9pZDpzdHlsZS9UaGVtZS5CbGFjay5Ob1RpdGxlQmFyIj4KICAgICAgICA8aXRlbSBuYW1lPSJhbmRyb2lkOndpbmRvd0JhY2tncm91bmQiPkBkcmF3YWJsZS9sYXVuY2hfYmFja2dyb3VuZDwvaXRlbT4KICAgIDwvc3R5bGU+CiAgICA8c3R5bGUgbmFtZT0iTm9ybWFsVGhlbWUiIHBhcmVudD0iQGFuZHJvaWQ6c3R5bGUvVGhlbWUuQmxhY2suTm9UaXRsZUJhciI+CiAgICAgICAgPGl0ZW0gbmFtZT0iYW5kcm9pZDp3aW5kb3dCYWNrZ3JvdW5kIj5AY29sb3IvbWFydGlxX2xhdW5jaF9iZzwvaXRlbT4KICAgIDwvc3R5bGU+CjwvcmVzb3VyY2VzPgo=' | base64 -d > android/app/src/main/res/values-night/styles.xml
           echo 'launch theme written'
 
-      - name: App icon
-        working-directory: MartIQ
-        run: |
-          unzip -o ../icon_res.zip -d android/app/src/main/res/ > /dev/null
-          COLORS=android/app/src/main/res/values/colors.xml
-          mkdir -p $(dirname $COLORS)
-          if [ ! -f $COLORS ]; then
-            printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n' > $COLORS
-          fi
-          grep -q ic_launcher_background $COLORS || sed -i 's|</resources>|    <color name="ic_launcher_background">#02103C</color>\n</resources>|' $COLORS
-          cat $COLORS
-          ls -l android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/mipmap-xxxhdpi
       - name: Configure release signing
         working-directory: MartIQ
         env:
