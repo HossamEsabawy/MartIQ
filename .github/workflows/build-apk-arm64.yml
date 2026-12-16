@@ -99,17 +99,6 @@ jobs:
                       gradlePluginPortal()
                   }
               }
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          gradle.settingsEvaluated { settings ->
-              settings.pluginManagement.repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
           }
           GRADLE
           echo '--- init.gradle ---'
