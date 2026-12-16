@@ -37,6 +37,13 @@ jobs:
         working-directory: MartIQ
         run: flutter create . --platforms=android --org com.martiq.app
 
+      - name: Trim manifest permissions
+        working-directory: MartIQ
+        run: |
+          MAN=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $MAN || sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android"|<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"|' $MAN
+          grep -q 'permission.DUMP' $MAN || sed -i 's|</manifest>|    <uses-permission android:name="android.permission.DUMP" tools:node="remove" />\n</manifest>|' $MAN
+          cat $MAN
       - name: Dark launch theme
         working-directory: MartIQ
         run: |
