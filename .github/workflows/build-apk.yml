@@ -43,12 +43,12 @@ jobs:
           R=android/app/src/main/res
           mkdir -p $R/values $R/values-night $R/drawable $R/drawable-night $R/drawable-nodpi
           # لون واحد ثابت في الوضعين: كحلي الأيقونة — والنص بيبان عليه دايمًا
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#01123E</color>\n</resources>\n' > $R/values/colors.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#01123E</color>\n</resources>\n' > $R/values-night/colors.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item>\n        <shape android:shape="rectangle">\n            <gradient android:startColor="#01123E" android:endColor="#0B1F52" android:angle="270" />\n        </shape>\n    </item>\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_dark" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F4F6F5</color>\n</resources>\n' > $R/values/colors.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F4F6F5</color>\n</resources>\n' > $R/values-night/colors.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_dark" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background.xml
           cp $R/drawable/launch_background.xml $R/drawable-night/launch_background.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values/styles.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values-night/styles.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values/styles.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values-night/styles.xml
           rm -f $R/drawable/launch_background_light.xml $R/drawable/launch_background_dark.xml
           cp assets/splash_dark.png $R/drawable-nodpi/splash_dark.png
           echo 'launch theme written'
