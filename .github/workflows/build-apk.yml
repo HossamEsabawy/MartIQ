@@ -42,7 +42,7 @@ jobs:
         run: |
           R=android/app/src/main/res
           mkdir -p $R/values $R/values-night $R/drawable $R/drawable-night $R/drawable-nodpi
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#FFFFFF</color>\n</resources>\n' > $R/values/colors.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#01123E</color>\n</resources>\n' > $R/values/colors.xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#01123E</color>\n</resources>\n' > $R/values-night/colors.xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_logo" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background.xml
           cp $R/drawable/launch_background.xml $R/drawable-night/launch_background.xml
