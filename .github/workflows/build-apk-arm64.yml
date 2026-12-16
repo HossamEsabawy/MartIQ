@@ -1,0 +1,104 @@
+name: Build MartIQ APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'MartIQ_source.zip'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project
+        run: unzip -o MartIQ_source.zip -d .
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Generate Android files
+        working-directory: MartIQ
+        run: flutter create . --platforms=android --org com.martiq.app
+
+      - name: Dark launch theme
+        working-directory: MartIQ
+        run: |
+          mkdir -p $(dirname android/app/src/main/res/values/colors.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxjb2xvciBuYW1lPSJtYXJ0aXFfbGF1bmNoX2JnIj4jRjRGNkY1PC9jb2xvcj4KPC9yZXNvdXJjZXM+Cg==' | base64 -d > android/app/src/main/res/values/colors.xml
+          mkdir -p $(dirname android/app/src/main/res/values-night/colors.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxjb2xvciBuYW1lPSJtYXJ0aXFfbGF1bmNoX2JnIj4jMEUxNjFEPC9jb2xvcj4KPC9yZXNvdXJjZXM+Cg==' | base64 -d > android/app/src/main/res/values-night/colors.xml
+          mkdir -p $(dirname android/app/src/main/res/drawable/launch_background.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPGxheWVyLWxpc3QgeG1sbnM6YW5kcm9pZD0iaHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lkIj4KICAgIDxpdGVtIGFuZHJvaWQ6ZHJhd2FibGU9IkBjb2xvci9tYXJ0aXFfbGF1bmNoX2JnIiAvPgo8L2xheWVyLWxpc3Q+Cg==' | base64 -d > android/app/src/main/res/drawable/launch_background.xml
+          mkdir -p $(dirname android/app/src/main/res/drawable-night/launch_background.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPGxheWVyLWxpc3QgeG1sbnM6YW5kcm9pZD0iaHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lkIj4KICAgIDxpdGVtIGFuZHJvaWQ6ZHJhd2FibGU9IkBjb2xvci9tYXJ0aXFfbGF1bmNoX2JnIiAvPgo8L2xheWVyLWxpc3Q+Cg==' | base64 -d > android/app/src/main/res/drawable-night/launch_background.xml
+          mkdir -p $(dirname android/app/src/main/res/values/styles.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxzdHlsZSBuYW1lPSJMYXVuY2hUaGVtZSIgcGFyZW50PSJAYW5kcm9pZDpzdHlsZS9UaGVtZS5MaWdodC5Ob1RpdGxlQmFyIj4KICAgICAgICA8aXRlbSBuYW1lPSJhbmRyb2lkOndpbmRvd0JhY2tncm91bmQiPkBkcmF3YWJsZS9sYXVuY2hfYmFja2dyb3VuZDwvaXRlbT4KICAgIDwvc3R5bGU+CiAgICA8c3R5bGUgbmFtZT0iTm9ybWFsVGhlbWUiIHBhcmVudD0iQGFuZHJvaWQ6c3R5bGUvVGhlbWUuTGlnaHQuTm9UaXRsZUJhciI+CiAgICAgICAgPGl0ZW0gbmFtZT0iYW5kcm9pZDp3aW5kb3dCYWNrZ3JvdW5kIj5AY29sb3IvbWFydGlxX2xhdW5jaF9iZzwvaXRlbT4KICAgIDwvc3R5bGU+CjwvcmVzb3VyY2VzPgo=' | base64 -d > android/app/src/main/res/values/styles.xml
+          mkdir -p $(dirname android/app/src/main/res/values-night/styles.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxzdHlsZSBuYW1lPSJMYXVuY2hUaGVtZSIgcGFyZW50PSJAYW5kcm9pZDpzdHlsZS9UaGVtZS5CbGFjay5Ob1RpdGxlQmFyIj4KICAgICAgICA8aXRlbSBuYW1lPSJhbmRyb2lkOndpbmRvd0JhY2tncm91bmQiPkBkcmF3YWJsZS9sYXVuY2hfYmFja2dyb3VuZDwvaXRlbT4KICAgIDwvc3R5bGU+CiAgICA8c3R5bGUgbmFtZT0iTm9ybWFsVGhlbWUiIHBhcmVudD0iQGFuZHJvaWQ6c3R5bGUvVGhlbWUuQmxhY2suTm9UaXRsZUJhciI+CiAgICAgICAgPGl0ZW0gbmFtZT0iYW5kcm9pZDp3aW5kb3dCYWNrZ3JvdW5kIj5AY29sb3IvbWFydGlxX2xhdW5jaF9iZzwvaXRlbT4KICAgIDwvc3R5bGU+CjwvcmVzb3VyY2VzPgo=' | base64 -d > android/app/src/main/res/values-night/styles.xml
+          echo 'launch theme written'
+
+      - name: App icon
+        working-directory: MartIQ
+        run: |
+          unzip -o ../icon_res.zip -d android/app/src/main/res/ > /dev/null
+          COLORS=android/app/src/main/res/values/colors.xml
+          mkdir -p $(dirname $COLORS)
+          if [ ! -f $COLORS ]; then
+            printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n' > $COLORS
+          fi
+          grep -q ic_launcher_background $COLORS || sed -i 's|</resources>|    <color name="ic_launcher_background">#01123E</color>\n</resources>|' $COLORS
+          sed -i 's|#F4F6F5|#01123E|g' android/app/src/main/res/values/colors.xml
+          sed -i 's|#0E161D|#01123E|g' android/app/src/main/res/values-night/colors.xml
+          cat $COLORS
+          ls -l android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/mipmap-xxxhdpi
+      - name: Configure release signing
+        working-directory: MartIQ
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: python3 tool/configure_signing.py
+
+      - name: Harden manifest
+        working-directory: MartIQ
+        run: |
+          MAN=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $MAN || sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android"|<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"|' $MAN
+          grep -q 'permission.DUMP' $MAN || sed -i 's|</manifest>|    <uses-permission android:name="android.permission.DUMP" tools:node="remove" />\n</manifest>|' $MAN
+          grep -q 'allowBackup' $MAN || sed -i 's|android:icon="@mipmap/ic_launcher"|android:allowBackup="false" android:fullBackupContent="false" android:icon="@mipmap/ic_launcher"|' $MAN
+          sed -i 's|android:label="[^"]*"|android:label="MartIQ"|' $MAN
+          grep -o 'android:label="[^"]*"' $MAN
+          cat $MAN
+      - name: Install dependencies
+        working-directory: MartIQ
+        run: flutter pub get
+
+      - name: Build APK (arm64 only)
+        working-directory: MartIQ
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MartIQ-APK
+          path: MartIQ/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
