@@ -37,6 +37,23 @@ jobs:
         working-directory: MartIQ
         run: flutter create . --platforms=android --org com.martiq.app
 
+      - name: Dark launch theme
+        working-directory: MartIQ
+        run: |
+          mkdir -p $(dirname android/app/src/main/res/values/colors.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxjb2xvciBuYW1lPSJtYXJ0aXFfbGF1bmNoX2JnIj4jRjRGNkY1PC9jb2xvcj4KPC9yZXNvdXJjZXM+Cg==' | base64 -d > android/app/src/main/res/values/colors.xml
+          mkdir -p $(dirname android/app/src/main/res/values-night/colors.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxjb2xvciBuYW1lPSJtYXJ0aXFfbGF1bmNoX2JnIj4jMEUxNjFEPC9jb2xvcj4KPC9yZXNvdXJjZXM+Cg==' | base64 -d > android/app/src/main/res/values-night/colors.xml
+          mkdir -p $(dirname android/app/src/main/res/drawable/launch_background.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPGxheWVyLWxpc3QgeG1sbnM6YW5kcm9pZD0iaHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lkIj4KICAgIDxpdGVtIGFuZHJvaWQ6ZHJhd2FibGU9IkBjb2xvci9tYXJ0aXFfbGF1bmNoX2JnIiAvPgo8L2xheWVyLWxpc3Q+Cg==' | base64 -d > android/app/src/main/res/drawable/launch_background.xml
+          mkdir -p $(dirname android/app/src/main/res/drawable-night/launch_background.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPGxheWVyLWxpc3QgeG1sbnM6YW5kcm9pZD0iaHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lkIj4KICAgIDxpdGVtIGFuZHJvaWQ6ZHJhd2FibGU9IkBjb2xvci9tYXJ0aXFfbGF1bmNoX2JnIiAvPgo8L2xheWVyLWxpc3Q+Cg==' | base64 -d > android/app/src/main/res/drawable-night/launch_background.xml
+          mkdir -p $(dirname android/app/src/main/res/values/styles.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxzdHlsZSBuYW1lPSJMYXVuY2hUaGVtZSIgcGFyZW50PSJAYW5kcm9pZDpzdHlsZS9UaGVtZS5MaWdodC5Ob1RpdGxlQmFyIj4KICAgICAgICA8aXRlbSBuYW1lPSJhbmRyb2lkOndpbmRvd0JhY2tncm91bmQiPkBkcmF3YWJsZS9sYXVuY2hfYmFja2dyb3VuZDwvaXRlbT4KICAgIDwvc3R5bGU+CiAgICA8c3R5bGUgbmFtZT0iTm9ybWFsVGhlbWUiIHBhcmVudD0iQGFuZHJvaWQ6c3R5bGUvVGhlbWUuTGlnaHQuTm9UaXRsZUJhciI+CiAgICAgICAgPGl0ZW0gbmFtZT0iYW5kcm9pZDp3aW5kb3dCYWNrZ3JvdW5kIj5AY29sb3IvbWFydGlxX2xhdW5jaF9iZzwvaXRlbT4KICAgIDwvc3R5bGU+CjwvcmVzb3VyY2VzPgo=' | base64 -d > android/app/src/main/res/values/styles.xml
+          mkdir -p $(dirname android/app/src/main/res/values-night/styles.xml)
+          echo 'PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPHJlc291cmNlcz4KICAgIDxzdHlsZSBuYW1lPSJMYXVuY2hUaGVtZSIgcGFyZW50PSJAYW5kcm9pZDpzdHlsZS9UaGVtZS5CbGFjay5Ob1RpdGxlQmFyIj4KICAgICAgICA8aXRlbSBuYW1lPSJhbmRyb2lkOndpbmRvd0JhY2tncm91bmQiPkBkcmF3YWJsZS9sYXVuY2hfYmFja2dyb3VuZDwvaXRlbT4KICAgIDwvc3R5bGU+CiAgICA8c3R5bGUgbmFtZT0iTm9ybWFsVGhlbWUiIHBhcmVudD0iQGFuZHJvaWQ6c3R5bGUvVGhlbWUuQmxhY2suTm9UaXRsZUJhciI+CiAgICAgICAgPGl0ZW0gbmFtZT0iYW5kcm9pZDp3aW5kb3dCYWNrZ3JvdW5kIj5AY29sb3IvbWFydGlxX2xhdW5jaF9iZzwvaXRlbT4KICAgIDwvc3R5bGU+CjwvcmVzb3VyY2VzPgo=' | base64 -d > android/app/src/main/res/values-night/styles.xml
+          echo 'launch theme written'
+
       - name: Configure release signing
         working-directory: MartIQ
         env:
