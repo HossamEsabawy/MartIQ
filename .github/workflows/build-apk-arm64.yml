@@ -87,6 +87,34 @@ jobs:
           sed -i 's|android:label="[^"]*"|android:label="MartIQ"|' $MAN
           grep -o 'android:label="[^"]*"' $MAN
           cat $MAN
+      - name: Gradle repositories (fallback)
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/init.gradle <<'GRADLE'
+          gradle.allprojects {
+              buildscript {
+                  repositories {
+                      google()
+                      mavenCentral()
+                      gradlePluginPortal()
+                  }
+              }
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              settings.pluginManagement.repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          GRADLE
+          echo '--- init.gradle ---'
+          cat ~/.gradle/init.gradle
+
       - name: Install dependencies
         working-directory: MartIQ
         run: flutter pub get
