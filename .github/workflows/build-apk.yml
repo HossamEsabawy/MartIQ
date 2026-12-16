@@ -64,6 +64,8 @@ jobs:
             printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n' > $COLORS
           fi
           grep -q ic_launcher_background $COLORS || sed -i 's|</resources>|    <color name="ic_launcher_background">#01123E</color>\n</resources>|' $COLORS
+          sed -i 's|#F4F6F5|#01123E|g' android/app/src/main/res/values/colors.xml
+          sed -i 's|#0E161D|#01123E|g' android/app/src/main/res/values-night/colors.xml
           cat $COLORS
           ls -l android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/mipmap-xxxhdpi
       - name: Configure release signing
