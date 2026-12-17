@@ -45,13 +45,13 @@ jobs:
           COLORS='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F4F6F5</color>\n</resources>\n'
           printf "$COLORS" > $R/values/colors.xml
           printf "$COLORS" > $R/values-night/colors.xml
-          BG='<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item android:width="128dp" android:height="128dp" android:gravity="center">\n        <bitmap android:gravity="fill" android:src="@drawable/splash_logo" />\n    </item>\n</layer-list>\n'
+          BG='<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item android:width="116dp" android:height="151dp" android:gravity="center">\n        <bitmap android:gravity="fill" android:src="@drawable/splash_logo" />\n    </item>\n</layer-list>\n'
           for d in drawable drawable-night drawable-v21 drawable-night-v21; do printf "$BG" > $R/$d/launch_background.xml; done
           STYLES='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n'
           for d in values values-night values-v21 values-night-v21; do printf "$STYLES" > $R/$d/styles.xml; done
           STYLES31='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowSplashScreenBackground">@color/martiq_launch_bg</item>\n        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n'
           for d in values-v31 values-night-v31; do printf "$STYLES31" > $R/$d/styles.xml; done
-          cp assets/splash_logo.png $R/drawable-nodpi/splash_logo.png
+          cp assets/splash.png $R/drawable-nodpi/splash_logo.png
           rm -f $R/drawable-nodpi/splash_dark.png
           echo '--- launch theme written ---'
           ls -l $R/drawable-v21 $R/values-v31
