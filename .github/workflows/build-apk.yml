@@ -45,27 +45,25 @@ jobs:
           # لون واحد ثابت في الوضعين: كحلي الأيقونة — والنص بيبان عليه دايمًا
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F4F6F5</color>\n</resources>\n' > $R/values/colors.xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F4F6F5</color>\n</resources>\n' > $R/values-night/colors.xml
-          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_dark" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background.xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item>\n        <bitmap android:gravity="center" android:src="@drawable/splash_logo" />\n    </item>\n</layer-list>\n' > $R/drawable/launch_background.xml
           cp $R/drawable/launch_background.xml $R/drawable-night/launch_background.xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values/styles.xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n' > $R/values-night/styles.xml
-          rm -f $R/drawable/launch_background_light.xml $R/drawable/launch_background_dark.xml
-          cp assets/splash_dark.png $R/drawable-nodpi/splash_dark.png
+          rm -f $R/drawable/launch_background_light.xml $R/drawable/launch_background_dark.xml $R/drawable-nodpi/splash_dark.png
+          cp assets/splash_logo.png $R/drawable-nodpi/splash_logo.png
           echo 'launch theme written'
           cat $R/values/colors.xml $R/values-night/colors.xml
 
       - name: App icon
         working-directory: MartIQ
         run: |
-          unzip -o ../icon_res.zip -d android/app/src/main/res/ > /dev/null
-          COLORS=android/app/src/main/res/values/colors.xml
-          mkdir -p $(dirname $COLORS)
-          if [ ! -f $COLORS ]; then
-            printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n' > $COLORS
-          fi
-          grep -q ic_launcher_background $COLORS || sed -i 's|</resources>|    <color name="ic_launcher_background">#01123E</color>\n</resources>|' $COLORS
-          cat $COLORS
-          ls -l android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/mipmap-xxxhdpi
+          R=android/app/src/main/res
+          test -d android_icons || { echo 'android_icons missing'; exit 1; }
+          mkdir -p $R
+          cp -r android_icons/. $R/
+          echo '--- icons ---'
+          ls -l $R/mipmap-anydpi-v26 $R/mipmap-xxxhdpi $R/drawable-xxxhdpi
+          cat $R/mipmap-anydpi-v26/ic_launcher.xml $R/values/ic_launcher_background.xml
       - name: Stamp version + build date
         working-directory: MartIQ
         run: |
