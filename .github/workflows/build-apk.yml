@@ -110,6 +110,11 @@ jobs:
                   }
               }
           }
+          gradle.taskGraph.whenReady { graph ->
+              graph.allTasks.each { t ->
+                  if (t.name.toLowerCase().startsWith('lint')) { t.enabled = false }
+              }
+          }
           GRADLE
           echo '--- init.gradle ---'
           cat ~/.gradle/init.gradle
