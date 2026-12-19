@@ -93,6 +93,39 @@ Deno.serve(async (request) => {
   if (password.length < MIN_PASSWORD) return json(400, { ok: false, code: "password_too_short", message: MSG.password });
   if (password.length > MAX_PASSWORD_BYTES) return json(400, { ok: false, code: "invalid_request", message: MSG.request });
 
+  // 0) Counter first, before anything can reject the request: invite_gate's counter
+  // rolls back with the rejected insert, so a wrong guess would otherwise leave no rate
+  // row at all, and the precheck below already rejects bad codes before we get here.
+  // This call commits on its own; the admin create further down is a separate transaction.
+  if (code) {
+    try {
+      const gate = await fetch(`${SUPABASE_URL}/rest/v1/rpc/martiq_invite_admit_code`, {
+        method: "POST",
+        // Publishable key on purpose: this RPC is granted to anon/authenticated, the
+        // secret key answers 403 here and the counter would never run.
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${PUBLISHABLE_KEY}`, "content-type": "application/json" },
+        // scope + code + email: the per-code counter alone lets an attacker cycle codes,
+        // so the same call also counts the email key.
+        body: JSON.stringify({ p_scope: "signup", p_code: code, p_email: email }),
+        signal: AbortSignal.timeout(5000),
+        redirect: "error",
+      });
+      if (gate.ok) {
+        // The function answers a bare boolean: false means the counter refused this attempt.
+        const admitted = await gate.json().catch(() => null);
+        if (admitted === false) {
+          log("counter_rejected", { email });
+          return json(400, { ok: false, code: "invite_invalid", message: MSG.invite });
+        }
+      } else {
+        log("counter_not_ok", { status: gate.status });
+      }
+    } catch (e) {
+      // Never block a legitimate signup on the counter call; the gate still runs on insert.
+      log("counter_failed", { err: String(e) });
+    }
+  }
+
   // 1) Invite state first - before anything touches account existence.
   let verdict: string | null;
   try { verdict = await precheck(email, code, claim); }

@@ -209,10 +209,10 @@ function looksLikeIp(value) {
   return value.includes(":") && IPV6.test(value);
 }
 function clientIp(request) {
-  for (const header of ["cf-connecting-ip", "x-real-ip"]) {
-    const value = (request.headers.get(header) ?? "").trim();
-    if (value && looksLikeIp(value)) return value;
-  }
+  // cf-connecting-ip and x-real-ip are client-settable in this deployment: a caller can
+  // rotate them on every request and the cross-account IP throttle never sees the same
+  // value twice. Only the right-most x-forwarded-for entry is used, because that is the
+  // one the platform's own edge appends; anything to its left came from the caller.
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
     const parts = forwarded.split(",").map((part) => part.trim());
