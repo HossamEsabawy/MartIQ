@@ -716,6 +716,41 @@ class PinLock {
     }
   }
 
+  /// إطفاء القفل: كلمة المرور الأول، وبعدين بيتشال من الحساب ومن الجهاز.
+  /// اسم الدالة والباراميتر هنا مؤقتين لحد ما عقد السيرفر يوصل.
+  Future<String?> clearPin({required String password}) async {
+    if (!cloudReady) return 'تحتاج اتصال بالإنترنت لإطفاء رمز القفل';
+    try {
+      final res = await Supabase.instance.client.rpc('app_lock_clear', params: {'p_password': password}).timeout(const Duration(seconds: 15));
+      final map = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+      if (map['ok'] != true) {
+        final m = '${map['message'] ?? ''}'.trim();
+        return m.isEmpty ? kGenericError : m;
+      }
+    } on PostgrestException catch (e) {
+      logIt('MartIQ app lock clear: ${e.code} ${e.message}');
+      final m = '${e.message}'.trim();
+      return RegExp(r'[\u0600-\u06FF]').hasMatch(m) ? m : kGenericError;
+    } catch (e) {
+      logIt('MartIQ app lock clear: $e');
+      return friendlyError(e);
+    }
+    await clearLocal();
+    return null;
+  }
+
+  /// قفل اختياري: بيتشال من الجهاز ومن الحساب لما المستخدم يطفيه.
+  Future<void> clearLocal() async {
+    verifier = '';
+    salt = '';
+    version = 0;
+    hasPin = false;
+    unlocked = true;
+    fails = 0;
+    blockedUntil = null;
+    await _saveLocal();
+  }
+
   /// القفل التلقائي بعد ٥ دقايق في الخلفية.
   void noteBackground() { backgroundAt = DateTime.now(); }
 
@@ -982,8 +1017,47 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   final cur = TextEditingController(), next = TextEditingController(), confirm = TextEditingController(), pw = TextEditingController();
   bool busy = false;
   String error = '';
+  bool lockOn = PinLock.instance.hasPin;
 
   @override void dispose() { cur.dispose(); next.dispose(); confirm.dispose(); pw.dispose(); super.dispose(); }
+
+  /// تشغيل القفل: لو مفيش رمز، بنروح لشاشة إنشاء الرمز. إطفاؤه: كلمة المرور الأول.
+  Future<void> _toggle(bool on) async {
+    if (on == lockOn) return;
+    if (on) {
+      final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const PinScreen(mode: PinMode.create)));
+      if (!mounted) return;
+      setState(() => lockOn = PinLock.instance.hasPin);
+      if (ok == true) Navigator.pop(context);
+      return;
+    }
+    final pwText = await _askPassword();
+    if (pwText == null || !mounted) return;
+    setState(() { busy = true; error = ''; });
+    final err = await PinLock.instance.clearPin(password: pwText);
+    if (!mounted) return;
+    setState(() { busy = false; lockOn = PinLock.instance.hasPin; if (err != null) error = err; });
+    if (err == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('تم إطفاء رمز القفل')));
+    }
+  }
+
+  Future<String?> _askPassword() async {
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      backgroundColor: card,
+      titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
+      title: const Text('إطفاء رمز القفل'),
+      content: TextField(controller: c, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'كلمة المرور')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('إطفاء')),
+      ],
+    ));
+    final v = ok == true ? c.text : null;
+    c.dispose();
+    return v;
+  }
 
   Future<void> _save() async {
     final a = cur.text.trim(), b = next.text.trim(), c = confirm.text.trim();
@@ -1014,7 +1088,13 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
       Card(
         elevation: 0, color: card, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: lineColor)),
-        child: Padding(padding: const EdgeInsets.fromLTRB(14, 14, 14, 16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: Padding(padding: const EdgeInsets.fromLTRB(14, 6, 14, 16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // سويتش تشغيل/إطفاء القفل. بيقفل الحساب نفسه، مش الجهاز ده بس.
+          Row(children: [
+            Expanded(child: Text('استخدام رمز القفل', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: navy))),
+            Switch(value: lockOn, onChanged: busy ? null : (v) => _toggle(v)),
+          ]),
+          const SizedBox(height: 2),
           Text('الرمز ٦ أرقام، ونفس الرمز مطلوب على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted, height: 1.4)),
           const SizedBox(height: 12),
           TextField(controller: cur, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'الرمز الحالي', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
@@ -5989,17 +6069,27 @@ class _AdminPageState extends State<AdminPage> {
   /// كارت المدير: الاسم ثابت، البريد، وزرار توليد الكود، والكود في شريط صغير تحته.
   Widget _myCard() {
     final email = _myEmail;
-    final soft = onBrand.withValues(alpha: .8);
-    // علامة التوثيق: ختم بحواف مسننة بلون التطبيق، والعلامة مفرّغة جوّاه عشان تبان
+    // في الفاتح: كارت فاتح بلمسة من لون التطبيق وحد رفيع، عشان يفضل مميّز عن باقي الكروت.
+    // في الغامق: الكحلي زي ما هو.
+    final isDark = activePalette.value == darkPalette;
+    final cardBg = isDark ? brandFill : softFill;
+    final fg = isDark ? onBrand : navy;
+    final soft = isDark ? onBrand.withValues(alpha: .8) : muted;
+    final btnBg = isDark ? Colors.white.withValues(alpha: .16) : brandFill.withValues(alpha: .08);
+    final stripBg = isDark ? Colors.white.withValues(alpha: .14) : brandFill.withValues(alpha: .06);
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-      decoration: BoxDecoration(color: brandFill, borderRadius: BorderRadius.circular(18)),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: isDark ? null : Border.all(color: sage.withValues(alpha: .38), width: 1.2),
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text.rich(
           TextSpan(children: [
-            TextSpan(text: 'المدير', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: onBrand)),
+            TextSpan(text: 'المدير', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: fg)),
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: Padding(
@@ -6018,11 +6108,11 @@ class _AdminPageState extends State<AdminPage> {
         const SizedBox(height: 12),
         SizedBox(width: double.infinity, child: FilledButton.icon(
           onPressed: genBusy ? null : _generate,
-          icon: genBusy ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Icon(Icons.add, size: 18),
+          icon: genBusy ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: fg)) : const Icon(Icons.add, size: 18),
           label: Text(genBusy ? 'جاري الإنشاء…' : 'توليد كود'),
           style: FilledButton.styleFrom(
-            backgroundColor: Colors.white.withValues(alpha: .16),
-            foregroundColor: onBrand,
+            backgroundColor: btnBg,
+            foregroundColor: fg,
             minimumSize: const Size(0, 44),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
@@ -6032,7 +6122,7 @@ class _AdminPageState extends State<AdminPage> {
           padding: const EdgeInsets.only(top: 8),
           child: Container(
             height: 40,
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: .14), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: stripBg, borderRadius: BorderRadius.circular(10)),
             child: Stack(children: [
               Center(child: Text(
                 newCode.isEmpty ? '- - - - - - - -' : newCode,
@@ -6041,7 +6131,7 @@ class _AdminPageState extends State<AdminPage> {
                   fontSize: newCode.isEmpty ? 15 : 16,
                   fontWeight: FontWeight.w800,
                   letterSpacing: newCode.isEmpty ? 1.5 : 3,
-                  color: onBrand,
+                  color: fg,
                 ),
               )),
               Positioned(left: 4, top: 0, bottom: 0, child: Center(child: InkWell(
@@ -6049,7 +6139,7 @@ class _AdminPageState extends State<AdminPage> {
                 borderRadius: BorderRadius.circular(8),
                 child: Padding(
                   padding: const EdgeInsets.all(6),
-                  child: Icon(codeCopied ? Icons.check_rounded : Icons.copy_rounded, size: 17, color: newCode.isEmpty ? soft : onBrand),
+                  child: Icon(codeCopied ? Icons.check_rounded : Icons.copy_rounded, size: 17, color: newCode.isEmpty ? soft : fg),
                 ),
               ))),
             ]),
@@ -10178,9 +10268,9 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         elevation: 0, color: card, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: lineColor)),
         child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           leading: Icon(Icons.pin_outlined, color: sage),
           title: Text('تعديل رمز القفل', style: TextStyle(fontWeight: FontWeight.w700, color: navy, fontSize: 14)),
-          subtitle: Text('الرمز اللي بيفتح التطبيق على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted)),
           trailing: Icon(Icons.chevron_left, color: muted),
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PinSettingsPage())),
         ),
@@ -10449,7 +10539,8 @@ class _StockPageState extends State<StockPage> {
       Expanded(child: mode == 1
         ? ListView(key: const PageStorageKey('code-scroll'), padding: const EdgeInsets.only(bottom: kFabClear), children: [_sourceSection(), const SizedBox(height: 20)])
         // مساحة تحت الجدول بارتفاع زرار الحاسبة عشان الزرار ما يغطي أي صف
-        : Padding(padding: const EdgeInsets.only(bottom: kFabClear - 20), child: CustomScrollView(key: const PageStorageKey('stock-scroll'), physics: const AlwaysScrollableScrollPhysics(), slivers: [
+        // مفيش أي مسافة ثابتة بين آخر صف وشريط البحث: الجدول بيوصل للشريط على طول
+        : CustomScrollView(key: const PageStorageKey('stock-scroll'), physics: const AlwaysScrollableScrollPhysics(), slivers: [
         SliverToBoxAdapter(child: InventoryPage(section: 'add', embedded: true)),
         SliverPersistentHeader(pinned: true, delegate: _PinnedBar(height: 54, child: Container(
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -10500,8 +10591,8 @@ class _StockPageState extends State<StockPage> {
             );
           }, childCount: filtered.length)),
         SliverToBoxAdapter(child: Container(height: 12, margin: const EdgeInsets.symmetric(horizontal: 12), decoration: BoxDecoration(color: card, borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)), border: Border(bottom: BorderSide(color: lineColor), left: BorderSide(color: lineColor), right: BorderSide(color: lineColor))))),
-        const SliverToBoxAdapter(child: SizedBox(height: 20)),
-      ]))),
+        const SliverToBoxAdapter(child: SizedBox(height: 8)),
+      ])),
       if (mode == 0) Container(
         key: _searchBarKey,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
