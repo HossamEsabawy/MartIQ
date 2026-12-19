@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.10';
+const appVersion = '3.1.12';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
@@ -7564,7 +7564,6 @@ class _HomeDashboardState extends State<HomeDashboard> {
     final net = dayNetOf(sales: sales, returns: returns, avgByCode: avg, isToday: isToday, revenueOf: _revenue);
     final revenue = net.revenue;
     final profit = net.profit;
-    final returnsAmount = net.returnsAmount;
     // أكتر منتج اتباع وأكتر منتج ربح — من مبيعات النهاردة بس
     final soldQty = <String, double>{};
     final prodProfit = <String, double>{};
@@ -7578,14 +7577,14 @@ class _HomeDashboardState extends State<HomeDashboard> {
     final topSold = topOf(soldQty), topProfit = topOf(prodProfit);
     return Directionality(textDirection: TextDirection.rtl, child: ListView(key: const PageStorageKey('home-dash-scroll'), physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.fromLTRB(12, 8, 12, kFabClear), children: [
       const RejectedNotice(),
-      Row(children: [
+      // الثلاثة كروت بنفس الارتفاع بالظبط — IntrinsicHeight + stretch، مفيش سطر زيادة في أي كارت
+      IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(child: _kpi('إيراد اليوم', '${money.format(revenue)} $curSym', Icons.payments_outlined, sage)),
         const SizedBox(width: 8),
-        Expanded(child: _kpi('ربح البيع اليوم', '${money.format(profit)} $curSym', Icons.trending_up, const Color(0xFF547C91),
-            sub: returnsAmount == 0 ? null : 'منها مرتجعات: −${money.format(returnsAmount)}')),
+        Expanded(child: _kpi('ربح البيع اليوم', '${money.format(profit)} $curSym', Icons.trending_up, const Color(0xFF547C91))),
         const SizedBox(width: 8),
         Expanded(child: _kpi('عدد الأصناف', money.format(products.length.toDouble()), Icons.inventory_2_outlined, navy)),
-      ]),
+      ])),
       const SizedBox(height: 14),
       Row(children: [
         Expanded(child: _action('بيع', Icons.point_of_sale, kHomeActionColor, () => openPage(context, 'بيع', InventoryPage(section: 'sell')))),
@@ -7675,21 +7674,15 @@ class _HomeDashboardState extends State<HomeDashboard> {
     Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: muted)),
   ]);
 
-  Widget _kpi(String label, String value, IconData icon, Color accent, {String? sub}) => Container(
+  Widget _kpi(String label, String value, IconData icon, Color accent) => Container(
     padding: const EdgeInsets.fromLTRB(10, 10, 10, 11),
     decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(16), border: Border.all(color: lineColor)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
       Icon(icon, size: 16, color: accent),
       const SizedBox(height: 6),
-      Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: navy)),
+      Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: navy)),
       const SizedBox(height: 2),
-      Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: muted, fontWeight: FontWeight.w600)),
-      if (sub != null) ...[
-        const SizedBox(height: 2),
-        // السطر بيتصغّر لوحده بدل ما يتقطع في الكروت الضيقة
-        Align(alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight,
-          child: Text(sub, maxLines: 1, softWrap: false, style: TextStyle(fontSize: 9.5, color: muted, fontWeight: FontWeight.w600)))),
-      ],
+      Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(fontSize: 10, color: muted, fontWeight: FontWeight.w600)),
     ]),
   );
 
@@ -9444,6 +9437,10 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.12': [
+    'تم تبسيط كارت ربح البيع اليوم وإزالة السطر الصغير منه.',
+    'كروت الرئيسية الثلاثة أصبحت بنفس الارتفاع والمحاذاة.',
+  ],
   '3.1.11': [
     'تم إصلاح اسم «إيقاف رمز القفل» في كل الشاشات.',
     'صافي اليوم في الرئيسية أصبح بعد خصم مرتجعات المبيعات.',
