@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.2';
+const appVersion = '3.1.3';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -751,6 +751,21 @@ class PinLock {
     await _saveLocal();
   }
 
+  /// الخروج من الحساب: بننسى الحالة من الذاكرة بس. القفل المحفوظ للحساب بيفضل
+  /// زي ما هو، عشان أول ما يدخل تاني يتسأل عنه قبل أي محتوى.
+  void forgetInMemory() {
+    verifier = '';
+    salt = '';
+    version = 0;
+    iters = iterations;
+    hasPin = false;
+    unlocked = true;
+    fails = 0;
+    blockedUntil = null;
+    backgroundAt = null;
+    ready = false;
+  }
+
   /// القفل التلقائي بعد ٥ دقايق في الخلفية.
   void noteBackground() { backgroundAt = DateTime.now(); }
 
@@ -764,6 +779,9 @@ class PinLock {
   void lockNow() { if (hasPin) unlocked = false; }
 }
 
+
+/// الاستعادة مفتوحة جوه القفل؟ الزرار الخلفي بيرجّع للرمز بدل ما يقفل التطبيق.
+final ValueNotifier<bool> pinRecoveryOpen = ValueNotifier<bool>(false);
 
 /// شاشة القفل: صناديق الرمز، الكيبورد، وتحتها سطر واحد «نسيت رمز القفل».
 /// مفيش أي حاجة تانية على الشاشة.
@@ -789,8 +807,6 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
   String error = '';
   bool busy = false;
   final pass = TextEditingController();
-  /// الاستعادة بتترسم جوه القفل نفسه: القفل فوق الـNavigator، فمفيش صفحة تتفتح فوقه.
-  bool _recovering = false;
   /// رمز غلط: النقط بتبقى حمرا لحظة، والصف بيهتز مرة واحدة وبعدها يرجع مكانه.
   bool _wrong = false;
   late final AnimationController _shake = AnimationController(vsync: this, duration: const Duration(milliseconds: 380));
@@ -852,7 +868,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
           current = '';
         }
       });
-      if (ok && mounted) { AccountStore.instance.bumpRevision(); setState(() {}); }
+      if (ok && mounted) { pinRecoveryOpen.value = false; AccountStore.instance.bumpRevision(); setState(() {}); }
       if (!ok && mounted) _shakeOnce();
       return;
     }
@@ -904,8 +920,16 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
     }
   }
 
-  @override Widget build(BuildContext context) {
-    if (_recovering) return PinRecoveryScreen(onClose: () => setState(() { _recovering = false; current = ''; error = ''; }));
+  /// الاستعادة بتترسم جوه القفل نفسه: القفل فوق الـNavigator، فمفيش صفحة تتفتح فوقه.
+  @override Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: pinRecoveryOpen,
+    builder: (_, recovering, __) {
+      if (recovering) return PinRecoveryScreen(onClose: () { pinRecoveryOpen.value = false; setState(() { current = ''; error = ''; }); });
+      return _buildLock(context);
+    },
+  );
+
+  Widget _buildLock(BuildContext context) {
     final dark = activePalette.value == darkPalette;
     final showPass = step == 'password';
     return Directionality(textDirection: TextDirection.rtl, child: Scaffold(
@@ -922,7 +946,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
           const SizedBox(height: 18),
         ],
         if (widget.mode != PinMode.unlock && _title.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 18), child: Text(_title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: navy))),
-        // النقط: دواير على قرص فاتح — مليانة لما يتكتب، وحلقة رفيعة لما تبقى فاضية.
+        // النقط: دواير صغيرة على الصفحة نفسها — مليانة لما يتكتب، وحلقة رفيعة لما تبقى فاضية.
         // بتتعبأ من الشمال لليمين زي الكيبورد، وبتتهز مرة واحدة لو الرمز غلط.
         AnimatedBuilder(
           animation: _shake,
@@ -934,17 +958,13 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
               child: Directionality(textDirection: TextDirection.ltr, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 for (var i = 0; i < PinLock.pinLen; i++)
                   Container(
-                    width: 46, height: 46,
-                    margin: const EdgeInsets.symmetric(horizontal: 5),
-                    decoration: BoxDecoration(color: softFill, shape: BoxShape.circle),
-                    child: Center(child: Container(
-                      width: 15, height: 15,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i < current.length ? (_wrong ? danger : const Color(0xFF12202D)) : Colors.transparent,
-                        border: i < current.length ? null : Border.all(color: muted.withValues(alpha: .55), width: 1.4),
-                      ),
-                    )),
+                    width: 14, height: 14,
+                    margin: const EdgeInsets.symmetric(horizontal: 9),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: i < current.length ? (_wrong ? danger : navy) : Colors.transparent,
+                      border: i < current.length ? null : Border.all(color: navy.withValues(alpha: .35), width: 1.4),
+                    ),
                   ),
               ])),
             );
@@ -978,7 +998,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
               borderRadius: BorderRadius.circular(14),
               child: InkWell(
                 borderRadius: BorderRadius.circular(14),
-                onTap: busy ? null : () => setState(() => _recovering = true),
+                onTap: busy ? null : () => pinRecoveryOpen.value = true,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: line)),
@@ -1000,17 +1020,17 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
 
   Widget _keypad(bool dark) {
     Widget cell(Widget child, {VoidCallback? onTap}) => Expanded(child: Padding(
-      padding: const EdgeInsets.all(5),
-      child: AspectRatio(aspectRatio: 1.45, child: _PinKey(onTap: onTap, child: child)),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      child: AspectRatio(aspectRatio: 1.7, child: _PinKey(onTap: onTap, child: child)),
     ));
     return Directionality(textDirection: TextDirection.ltr, child: Padding(
-      padding: const EdgeInsets.fromLTRB(22, 0, 22, 6),
+      padding: const EdgeInsets.fromLTRB(26, 0, 26, 6),
       child: Column(children: [
         for (final row in [['1','2','3'], ['4','5','6'], ['7','8','9']])
-          Row(children: [for (final d in row) cell(Text(d, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: Color(0xFF12202D))), onTap: () => _tap(d))]),
+          Row(children: [for (final d in row) cell(Text(d, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600, color: navy)), onTap: () => _tap(d))]),
         Row(children: [
           const Expanded(child: SizedBox()),
-          cell(const Text('0', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: Color(0xFF12202D))), onTap: () => _tap('0')),
+          cell(Text('0', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600, color: navy)), onTap: () => _tap('0')),
           cell(Icon(Icons.backspace_outlined, size: 21, color: navy), onTap: _back),
         ]),
       ]),
@@ -1019,7 +1039,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
 }
 
 
-/// مفتاح الكيبورد: مربع بحواف ناعمة، بضغطة بسيطة لتحت وظل خفيف وهزة لمس.
+/// مفتاح الكيبورد: الرقم على الصفحة نفسها، ووقت الضغط دايرة ناعمة وراه وهزة لمس.
 class _PinKey extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -1034,19 +1054,16 @@ class _PinKeyState extends State<_PinKey> {
     onTapDown: (_) => setState(() => down = true),
     onTapCancel: () => setState(() => down = false),
     onTapUp: (_) { setState(() => down = false); HapticFeedback.selectionClick(); widget.onTap?.call(); },
-    child: AnimatedScale(
-      scale: down ? .96 : 1,
+    child: AnimatedContainer(
       duration: const Duration(milliseconds: 90),
       curve: Curves.easeOut,
-      child: AnimatedContainer(
+      decoration: BoxDecoration(shape: BoxShape.circle, color: down ? softFill : Colors.transparent),
+      child: Center(child: AnimatedScale(
+        scale: down ? .96 : 1,
         duration: const Duration(milliseconds: 90),
-        decoration: BoxDecoration(
-          color: softFill,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: down ? [BoxShadow(color: Colors.black.withValues(alpha: .10), blurRadius: 10, offset: const Offset(0, 3))] : const [],
-        ),
-        child: Center(child: widget.child),
-      ),
+        curve: Curves.easeOut,
+        child: widget.child,
+      )),
     ),
   );
 }
@@ -1255,7 +1272,7 @@ class _PinRecoveryScreenState extends State<PinRecoveryScreen> {
       const SizedBox(height: 12),
       Text('استعادة رمز القفل', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: navy)),
       const SizedBox(height: 6),
-      Text(sent ? 'اكتب كود التحقق اللي وصلك على إيميل الحساب' : 'هنبعت كود تحقق على إيميل الحساب، وبعدها تختار رمز القفل الجديد', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: muted, height: 1.5)),
+      Text(sent ? 'أدخل كود التحقق المرسل إلى بريدك الإلكتروني' : 'سنرسل كود التحقق على بريدك الإلكتروني', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: muted, height: 1.5)),
       const SizedBox(height: 16),
       if (sent) ...[
         TextField(controller: code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'كود التحقق', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
@@ -4199,6 +4216,8 @@ class AccountStore {
     if (cloudReady) {
       try { await Supabase.instance.client.auth.signOut(scope: SignOutScope.local).timeout(const Duration(seconds: 5)); } catch (_) {}
     }
+    // قفل الحساب بيفضل محفوظ، بس الذاكرة بتتنسى — الدخول الجاي بيتسأل عنه
+    PinLock.instance.forgetInMemory();
     _adminLastRows = []; // ما يفضلش محفوظ في الذاكرة قائمة حساب قديم بعد الخروج
     _adminLastCachedAt = null;
     isAdmin = false;
@@ -4463,7 +4482,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _afterAuth() async {
+  Future<void> _afterAuth({bool fromLogin = false}) async {
     setState(() => checking = true);
     try {
       await ShopDb.instance.ensureFor(AccountStore.instance.sessionKey);
@@ -4472,6 +4491,15 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
     await AccountStore.instance.refreshProfile();
     await AccountStore.instance.checkInvite();
+    // الدخول زي القفل: الحساب اللي معاه رمز بيتسأل عنه قبل أي محتوى.
+    // بس على دخول جديد، مش على تبديل قاعدة البيانات في نص الجلسة.
+    if (fromLogin) {
+      await PinLock.instance.loadLocal();
+      if (PinLock.instance.hasPin) PinLock.instance.lockNow();
+      PinLock.instance.refreshFromServer().then((changed) {
+        if (changed) AccountStore.instance.bumpRevision();
+      });
+    }
     AccountStore.instance.bumpRevision();
     if (mounted) setState(() => checking = false);
   }
@@ -4481,7 +4509,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     builder: (context, _, __) {
       final store = AccountStore.instance;
       if (!store.signedIn) {
-        return AccountFormPage(isSetup: false, onDone: _afterAuth);
+        return AccountFormPage(isSetup: false, onDone: () => _afterAuth(fromLogin: true));
       }
       // مفيش أي واجهة بيانات قبل ما حالة الدعوة تبان
       if (!store.inviteChecked) {
@@ -4719,7 +4747,18 @@ class _AccountFormPageState extends State<AccountFormPage> {
     return Padding(padding: EdgeInsets.only(top: 10), child: Row(children: [Icon(Icons.info_outline, color: sage, size: 18), SizedBox(width: 6), Expanded(child: Text(info!, style: TextStyle(color: navy, fontSize: 12.5)))]));
   }
 
-  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+  /// الرجوع: من «إنشاء حساب جديد» بيرجع لتسجيل الدخول، ومن خطوة الكود بيرجع للفورم.
+  /// الشاشة دي هي home، فمن غير كده الزرار بيقفل التطبيق.
+  @override Widget build(BuildContext context) => PopScope(
+    canPop: !(otpStage || recoveryMode || isSetup),
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) return;
+      setState(() {
+        if (otpStage) { otpStage = false; recoveryMode = false; code.clear(); error = null; info = null; }
+        else if (isSetup) { isSetup = false; error = null; info = null; }
+      });
+    },
+    child: Directionality(textDirection: TextDirection.rtl, child: Scaffold(
     // شاشة تأكيد البريد الإلكتروني: خلفية أفتح وأزرق هادي في الوضع الفاتح
     backgroundColor: (otpStage && Theme.of(context).brightness != Brightness.dark) ? const Color(0xFFE7F0FC) : null,
     body: SafeArea(child: AuthScroll(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -4834,7 +4873,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
       SizedBox(height: 12),
       Text('تعمل البيانات المحلية دون إنترنت، ويمكن فتح الحساب من أي هاتف بعد تسجيل الدخول.', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted, height: 1.5)),
 
-    ]))),
+    ])))),
   ));
 }
 
@@ -6710,6 +6749,19 @@ class _MartIQAppState extends State<MartIQApp> with WidgetsBindingObserver {
   }
 
   @override void didChangePlatformBrightness() { if (mounted) setState(() {}); }
+
+  /// الزرار الخلفي والقفل ظاهر: الاستعادة بترجع للرمز، والرمز مبيقفلش التطبيق.
+  /// أي حالة تانية بترجع للسلوك العادي (الرجوع من الرئيسية بيقفل التطبيق).
+  @override Future<bool> didPopRoute() async {
+    final pin = PinLock.instance;
+    final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
+    final locked = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
+    if (locked) {
+      if (pinRecoveryOpen.value) pinRecoveryOpen.value = false;
+      return true;
+    }
+    return super.didPopRoute();
+  }
 
   @override Widget build(BuildContext context) {
     final platformDark = WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
