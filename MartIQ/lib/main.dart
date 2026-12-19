@@ -344,9 +344,9 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.13';
+const appVersion = '3.1.14';
 const int appBuildNumber = 77;
-const String appBuildDate = '2026-12-19';
+const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
 const commonPasswords = <String>{
   '12345678','123456789','1234567890','password','password1','qwerty123','11111111',
@@ -1841,6 +1841,19 @@ void ensureNotFrozen() {
   if (AccountStore.instance.isFrozen) throw Exception('تم إيقاف حسابك مؤقت');
 }
 
+/// أكبر وقت حائط موثوق على الجهاز: ساعة الجهاز، أو آخر وقت اتخزن، أو وقت آخر رد من السيرفر.
+/// رجوع ساعة الجهاز لورا مابيقلّلش الناتج، فمايفيدش في تمديد الصلاحية.
+DateTime trustedNowOf({DateTime? deviceNow, DateTime? stored, DateTime? lastServer}) {
+  var t = deviceNow ?? DateTime.now();
+  if (stored != null && stored.isAfter(t)) t = stored;
+  if (lastServer != null && lastServer.isAfter(t)) t = lastServer;
+  return t;
+}
+
+/// الصلاحية خلصت؟ مفيش تاريخ انتهاء = خلصت (البوابة مقفولة).
+bool inviteExpiredAt(DateTime? expiresAt, DateTime trustedNow) =>
+    expiresAt == null || !trustedNow.isBefore(expiresAt);
+
 /// مفتاح إعدادات خاص بالحساب الحالي — عشان حساب ما يورثش إعدادات حساب تاني على نفس الجهاز.
 String accountScopedKey(String base) {
   final k = AccountStore.instance.sessionKey.trim().toLowerCase();
@@ -2357,6 +2370,10 @@ class ShopDb {
   void _ensureWritable() {
     if (AccountStore.instance.isFrozen) {
       throw Exception('الحساب موقوف. يمكنك عرض بياناتك، لكن لا يمكنك التعديل حتى يرفع الإيقاف.');
+    }
+    // الصلاحية منتهية: مفيش أي كتابة على الجهاز لحد ما يتفعّل كود جديد
+    if (AccountStore.instance.inviteBlocked) {
+      throw Exception('انتهت صلاحية الكود. اكتب كود دعوة جديد للمتابعة — بياناتك على الجهاز كما هي.');
     }
   }
 
@@ -3587,41 +3604,48 @@ class AccountStore {
   // ===== بوابة كود الدعوة — محفوظة على الجهاز عشان تشتغل أوفلاين =====
   /// كود الدعوة الحالي.
   String inviteCode = '';
-  /// أساس المدة: تاريخ التفعيل اللي جاي من السيرفر. ساعة الجهاز مش داخلة في الحساب.
+  /// تاريخ التفعيل اللي جاي من السيرفر.
   DateTime? inviteBase;
-  /// آخر يوم صلاحية (للعرض بس): أساس + ٣٠ يوم، أو تاريخ السيرفر لو رجعه.
+  /// تاريخ انتهاء الصلاحية: اللي السيرفر رجّعه، وإلا التفعيل + ٣٠ يوم.
+  DateTime? inviteExpiresAt;
+  /// نفس تاريخ الانتهاء للعرض.
   DateTime? inviteValidUntil;
-  /// الوقت اللي عدى والعداد شغال — بيتجمع على مرات التشغيل (ثواني).
-  int inviteElapsedSec = 0;
-  /// عداد داخلي monotonic للجلسة الحالية (مش ساعة حائط).
-  final Stopwatch _inviteWatch = Stopwatch();
+  /// أكبر وقت حائط اتوثقنا بيه على الجهاز — حماية من رجوع الساعة.
+  DateTime? inviteTrustedAt;
+  /// وقت آخر رد من السيرفر عن حالة الدعوة.
+  DateTime? inviteServerAt;
 
   static const int inviteWindowDays = 30;
 
-  /// إجمالي الوقت اللي عدى من التفعيل: المحفوظ + الجلسة الحالية.
-  Duration get inviteElapsed => Duration(seconds: inviteElapsedSec) + _inviteWatch.elapsed;
+  /// الوقت الموثوق اللي بنحكم بيه: أكبر (ساعة الجهاز، آخر وقت مخزّن، آخر رد سيرفر).
+  DateTime get inviteTrustedNow => trustedNowOf(stored: inviteTrustedAt, lastServer: inviteServerAt);
 
-  /// الأيام الفاضلة (٠ = خلص). الأساس من السيرفر، والوقت من العداد الداخلي.
+  /// الأيام الفاضلة (٠ = خلص) — بساعة الحائط، مش بعداد استخدام.
   int get inviteDaysLeft {
-    if (inviteBase == null) return 0;
-    final left = const Duration(days: inviteWindowDays) - inviteElapsed;
+    final exp = inviteExpiresAt;
+    if (exp == null) return 0;
+    final left = exp.difference(inviteTrustedNow);
     if (left.inMilliseconds <= 0) return 0;
     return (left.inMilliseconds / Duration.millisecondsPerDay).ceil();
   }
 
-  bool get inviteExpired => inviteBase == null || inviteDaysLeft <= 0;
+  bool get inviteExpired => inviteExpiredAt(inviteExpiresAt, inviteTrustedNow);
 
-  /// بنحفظ اللي عدى على الجهاز: العداد بيكمل من مكانه في الفتحة الجاية.
-  Future<void> _tickInviteClock() async {
+  /// بنخزّن أكبر وقت شفناه (بيتنادى كل ٣٠ ثانية وعند أي رد سيرفر وعند الخروج من المقدمة).
+  Future<void> _touchInviteTrusted() async {
+    final now = inviteTrustedNow;
+    final prev = inviteTrustedAt;
+    if (prev != null && !now.isAfter(prev)) return;
+    inviteTrustedAt = now;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(accountScopedKey('invite_elapsed_sec'), inviteElapsedSec + _inviteWatch.elapsed.inSeconds);
+      await prefs.setString(accountScopedKey('invite_trusted_at'), now.toIso8601String());
     } catch (_) {}
   }
   Timer? _inviteTimer;
 
-  /// حفظ وقت العداد (بتتنادى لما التطبيق يروح للخلفية).
-  Future<void> persistInviteClock() => _tickInviteClock();
+  /// حفظ الوقت الموثوق (بتتنادى لما التطبيق يروح للخلفية).
+  Future<void> persistInviteClock() => _touchInviteTrusted();
 
   /// الحالة المحفوظة على الجهاز — هي الحكم لما يكون مفيش نت.
   Future<void> loadInviteState() async {
@@ -3638,22 +3662,32 @@ class AccountStore {
       inviteCode = prefs.getString(accountScopedKey('invite_code')) ?? inviteCode;
       final base = prefs.getString(accountScopedKey('invite_base'));
       if (base != null) inviteBase = DateTime.tryParse(base) ?? inviteBase;
-      inviteElapsedSec = prefs.getInt(accountScopedKey('invite_elapsed_sec')) ?? inviteElapsedSec;
+      final exp = prefs.getString(accountScopedKey('invite_expires_at'));
+      if (exp != null) inviteExpiresAt = DateTime.tryParse(exp) ?? inviteExpiresAt;
+      final trusted = prefs.getString(accountScopedKey('invite_trusted_at'));
+      if (trusted != null) inviteTrustedAt = DateTime.tryParse(trusted) ?? inviteTrustedAt;
+      final srvAt = prefs.getString(accountScopedKey('invite_server_at'));
+      if (srvAt != null) inviteServerAt = DateTime.tryParse(srvAt) ?? inviteServerAt;
       final until = prefs.getString(accountScopedKey('invite_valid_until'));
       if (until != null) inviteValidUntil = DateTime.tryParse(until) ?? inviteValidUntil;
-      if (!_inviteWatch.isRunning) _inviteWatch.start();
+      // ترحيل الموديل القديم (عداد وقت الاستخدام): الانتهاء = التفعيل + ٣٠ يوم، ومش أبعد من كده
+      if (inviteExpiresAt == null && inviteBase != null) {
+        inviteExpiresAt = inviteBase!.add(const Duration(days: inviteWindowDays));
+      }
+      if (inviteExpiresAt != null) inviteValidUntil = inviteExpiresAt;
+      await _touchInviteTrusted();
       final blocked = prefs.getBool(accountScopedKey('invite_blocked')) ?? false;
       final reason = prefs.getString(accountScopedKey('invite_reason')) ?? '';
       if (blocked) {
         inviteBlocked = true;
         if (reason.isNotEmpty) inviteReason = reason;
-      } else if (inviteBase != null && inviteExpired) {
+      } else if (inviteExpiresAt != null && inviteExpired) {
         // العداد وصل صفر → التطبيق ما بيفتحش، حتى من غير نت
         inviteBlocked = true;
         inviteReason = 'expired';
       }
       inviteChecked = true;
-      await _tickInviteClock();
+      await _touchInviteTrusted();
       _startInviteWatch();
     } catch (e) {
       logIt('MartIQ invite local state: $e');
@@ -3667,7 +3701,16 @@ class AccountStore {
       final base = inviteBase;
       if (base == null) { await prefs.remove(accountScopedKey('invite_base')); }
       else { await prefs.setString(accountScopedKey('invite_base'), base.toIso8601String()); }
-      await prefs.setInt(accountScopedKey('invite_elapsed_sec'), inviteElapsedSec + _inviteWatch.elapsed.inSeconds);
+      await prefs.remove(accountScopedKey('invite_elapsed_sec'));
+      final exp = inviteExpiresAt;
+      if (exp == null) { await prefs.remove(accountScopedKey('invite_expires_at')); }
+      else { await prefs.setString(accountScopedKey('invite_expires_at'), exp.toIso8601String()); }
+      final trusted = inviteTrustedAt;
+      if (trusted == null) { await prefs.remove(accountScopedKey('invite_trusted_at')); }
+      else { await prefs.setString(accountScopedKey('invite_trusted_at'), trusted.toIso8601String()); }
+      final srvAt = inviteServerAt;
+      if (srvAt == null) { await prefs.remove(accountScopedKey('invite_server_at')); }
+      else { await prefs.setString(accountScopedKey('invite_server_at'), srvAt.toIso8601String()); }
       final until = inviteValidUntil;
       if (until == null) { await prefs.remove(accountScopedKey('invite_valid_until')); }
       else { await prefs.setString(accountScopedKey('invite_valid_until'), until.toIso8601String()); }
@@ -3678,19 +3721,18 @@ class AccountStore {
     }
   }
 
-  /// مراقبة العداد: أول ما ينتهي بنقفل التطبيق في الحال.
+  /// مراقبة الصلاحية بالساعة: أول ما وقت الانتهاء يعدّي بنقفل التطبيق في الحال.
   void _startInviteWatch() {
     _inviteTimer?.cancel();
-    if (inviteValidUntil == null) return;
-    _inviteTimer = Timer.periodic(const Duration(seconds: 10), (t) async {
-      if (inviteValidUntil == null) { t.cancel(); return; }
-      await _tickInviteClock();
+    if (inviteExpiresAt == null) return;
+    _inviteTimer = Timer.periodic(const Duration(seconds: 30), (t) async {
+      await _touchInviteTrusted();
       if (!inviteExpired) return;
       t.cancel();
       if (!inviteBlocked) {
         inviteBlocked = true;
         inviteReason = 'expired';
-        _persistInviteState();
+        await _persistInviteState();
         _bump();
       }
     });
@@ -4049,7 +4091,14 @@ class AccountStore {
     if (!cloudReady) { await loadInviteState(); return; }
     try {
       if (Supabase.instance.client.auth.currentUser == null) { inviteChecked = true; return; }
-      final res = await Supabase.instance.client.rpc('my_invite_status').timeout(const Duration(seconds: 12));
+      // الدالة الجديدة (لو اتعملت على السيرفر) بترجّع تاريخ الانتهاء والتفعيل صريحين،
+      // ولو لسه مش موجودة بنرجع للدالة القديمة زي ما هي.
+      Object? res;
+      try {
+        res = await Supabase.instance.client.rpc('my_invite_status_v2').timeout(const Duration(seconds: 12));
+      } catch (_) {
+        res = await Supabase.instance.client.rpc('my_invite_status').timeout(const Duration(seconds: 12));
+      }
       // مفيش «سليم» افتراضي: أي رد مش مفهوم بيخلي الحكم للمحفوظ على الجهاز
       bool? valid;
       var reason = '';
@@ -4083,11 +4132,19 @@ class AccountStore {
       if (valid && base == null) base = DateTime.now();
       inviteBase = valid ? base : inviteBase;
       if (valid && until == null && base != null) until = base.add(const Duration(days: inviteWindowDays));
-      inviteBlocked = !valid;
-      inviteReason = reason;
-      inviteValidUntil = until;
+      inviteServerAt = DateTime.now();
+      if (valid) {
+        // تاريخ السيرفر هو المرجع: بيحل محل المحلي، أطول أو أقصر
+        inviteExpiresAt = until;
+        inviteValidUntil = until;
+      }
+      // السيرفر قال سليم لكن تاريخه عدّى ← قفل زي المنتهي
+      final expiredByServer = valid && inviteExpiredAt(inviteExpiresAt, inviteTrustedNow);
+      inviteBlocked = !valid || expiredByServer;
+      inviteReason = expiredByServer ? 'expired' : reason;
       if (code.isNotEmpty) inviteCode = code;
       inviteChecked = true;
+      await _touchInviteTrusted();
       await _persistInviteState();
       _startInviteWatch();
     } catch (e) {
@@ -4331,13 +4388,20 @@ class AccountStore {
       inviteReason = '';
       final c = code.trim();
       if (c.isNotEmpty) inviteCode = c;
-      inviteBase = DateTime.now();
-      inviteElapsedSec = 0;
-      _inviteWatch
-        ..stop()
-        ..reset()
-        ..start();
-      inviteValidUntil = inviteBase!.add(const Duration(days: inviteWindowDays));
+      // التفعيل من السيرفر لو رجّعه، وإلا دلوقتي. والانتهاء من السيرفر لو رجّعه.
+      var activated = DateTime.now();
+      final rawAct = res['activated_at'] ?? res['granted_at'] ?? res['starts_at'];
+      final parsedAct = rawAct == null ? null : DateTime.tryParse('$rawAct');
+      if (parsedAct != null) activated = parsedAct.toLocal();
+      DateTime? serverExp;
+      final rawExp = res['valid_until'] ?? res['expires_at'] ?? res['expires'];
+      final parsedExp = rawExp == null ? null : DateTime.tryParse('$rawExp');
+      if (parsedExp != null) serverExp = parsedExp.toLocal();
+      inviteBase = activated;
+      inviteExpiresAt = serverExp ?? activated.add(const Duration(days: inviteWindowDays));
+      inviteValidUntil = inviteExpiresAt;
+      inviteServerAt = DateTime.now();
+      inviteTrustedAt = DateTime.now();
       await _persistInviteState();
       _startInviteWatch();
       _bump();
@@ -4484,6 +4548,9 @@ class AccountStore {
       accountScopedKey('invite_reason'),
       accountScopedKey('invite_base'),
       accountScopedKey('invite_elapsed_sec'),
+      accountScopedKey('invite_expires_at'),
+      accountScopedKey('invite_trusted_at'),
+      accountScopedKey('invite_server_at'),
     ];
     // الخروج فوري: الشاشة تروح للدخول في نفس اللحظة، والمزامنة تقف،
     // وبعد كده السيرفر يتنضف في الخلفية من غير ما يعطل الواجهة.
@@ -4514,10 +4581,9 @@ class AccountStore {
     inviteCode = '';
     inviteValidUntil = null;
     inviteBase = null;
-    inviteElapsedSec = 0;
-    _inviteWatch
-      ..stop()
-      ..reset();
+    inviteExpiresAt = null;
+    inviteTrustedAt = null;
+    inviteServerAt = null;
     _inviteTimer?.cancel();
     // مسح الحالة المحفوظة كمان: قفل قديم ما يعلقش محاولة الدخول اللي بعدها
     try {
@@ -4664,9 +4730,13 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text('تحتاج كود دعوة جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود دعوة جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
         Text(inviteBlockedMessage(AccountStore.instance.inviteReason), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
+          const SizedBox(height: 4),
+          Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
+        ],
         const SizedBox(height: 18),
         TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود الدعوة')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
@@ -6338,6 +6408,10 @@ class _AdminPageState extends State<AdminPage> {
   DateTime? _date(Object? v) => DateTime.tryParse('$v');
   String _day(Object? v) { final d = _date(v); return d == null ? '-' : DateFormat('yyyy/MM/dd').format(d.toLocal()); }
   Future<void> _export() async {
+    if (AccountStore.instance.inviteBlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('انتهت صلاحية الكود — التصدير مقفول لحد ما تكتب كود جديد')));
+      return;
+    }
     try {
       final me = _me;
       final list = [if (me != null) me, ...shown];
@@ -8115,6 +8189,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   }
   Future<void> _backup() async {
     if (!mounted) return;
+    // الصلاحية منتهية: مفيش نسخة احتياطية تخرج من الجهاز
+    if (AccountStore.instance.inviteBlocked) {
+      _msg('انتهت صلاحية الكود — النسخة الاحتياطية مقفولة لحد ما تكتب كود جديد');
+      return;
+    }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       backgroundColor: card,
       titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800),
@@ -9458,6 +9537,9 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.14': [
+    'صلاحية كود الدعوة بقت بتتحسب بالساعة من تاريخ التفعيل، والتطبيق بيوقف بعدها لحد ما يتفعّل كود جديد.',
+  ],
   '3.1.13': [
     'تم إصلاح منع تصوير الشاشة؛ أصبح يعمل وقت القفل فقط.',
   ],
@@ -10396,6 +10478,10 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
 
   Future<void> _run() async {
     if (busy) return;
+    if (AccountStore.instance.inviteBlocked) {
+      setState(() => error = 'انتهت صلاحية الكود — العملية مقفولة لحد ما تكتب كود جديد');
+      return;
+    }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       backgroundColor: card,
       titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
