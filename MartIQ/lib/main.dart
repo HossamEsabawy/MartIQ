@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.6';
+const appVersion = '3.1.7';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -7441,8 +7441,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   bool _calcOpen = false;
 
   // سحب بين التابات الخمسة: الصفحة بتتبع الصباع، وبعدين تستقر أو ترجع مكانها
-  double _dragDx = 0;
+  final ValueNotifier<double> _drag = ValueNotifier<double>(0);
   bool _dragBlocked = false;
+  Widget? _peekPage;
+  List<Widget>? _pagesCache;
+  bool? _pagesCacheAdmin;
+  List<Widget> get _builtPages {
+    if (_pagesCache == null || _pagesCacheAdmin != _admin) {
+      _pagesCache = _pages;
+      _pagesCacheAdmin = _admin;
+    }
+    return _pagesCache!;
+  }
   double _animFrom = 0, _animTo = 0;
   int? _pendingTab;
   // الصفحة اللي بتدخل مع السحب نسخة للعرض بس: ليها سكرول كونترولر لوحدها،
@@ -7451,15 +7461,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   late final AnimationController _swipeAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220))
     ..addListener(() {
       if (!mounted) return;
-      final t = Curves.easeOut.transform(_swipeAnim.value);
-      setState(() => _dragDx = _animFrom + (_animTo - _animFrom) * t);
+      final t = Curves.easeOutCubic.transform(_swipeAnim.value);
+      _drag.value = _animFrom + (_animTo - _animFrom) * t;
     })
     ..addStatusListener((st) {
       if (st != AnimationStatus.completed || !mounted) return;
-      setState(() {
-        if (_pendingTab != null) { tab = _pendingTab!; _pendingTab = null; }
-        _dragDx = 0;
-      });
+      final pending = _pendingTab;
+      _pendingTab = null;
+      _peekPage = null;
+      if (pending != null) setState(() => tab = pending);
+      _drag.value = 0;
     });
 
   /// بداية السحب: الشريط الأوسط بس (مش الأطراف)، ومش جوه خانة كتابة، ومش والحاسبة مفتوحة.
@@ -7478,19 +7489,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
 
   void _swipeStart(DragStartDetails d) {
     _dragBlocked = _edgeBlocked;
-    _dragDx = 0;
+    _drag.value = 0;
+    _peekPage = null;
     _pendingTab = null;
     if (_dragBlocked) return;
     _swipeAnim.stop();
-    setState(() {});
+  }
+
+  /// الصفحة اللي بتدخل: بتتحدد مرة واحدة أول ما نعرف الاتجاه، مش كل فريم.
+  void _ensurePeek(double dx) {
+    if (_peekPage != null || dx == 0) return;
+    final pages = _builtPages;
+    final n = pages.length;
+    final rightward = dx > 0;
+    _peekPage = pages[((_safeTab + (rightward ? 1 : -1)) % n + n) % n];
   }
 
   void _swipeUpdate(DragUpdateDetails d) {
     if (_dragBlocked) return;
     final w = MediaQuery.of(context).size.width;
-    final dx = (_dragDx + d.delta.dx).clamp(-w, w);
-    if (dx == _dragDx) return;
-    setState(() => _dragDx = dx);
+    final dx = (_drag.value + d.delta.dx).clamp(-w, w);
+    if (dx == _drag.value) return;
+    _ensurePeek(dx);
+    _drag.value = dx; // بلا setState: الحركة لوحدها هي اللي بتعيد الرسم
   }
 
   void _swipeEnd(DragEndDetails d) {
@@ -7498,22 +7519,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     final w = MediaQuery.of(context).size.width;
     final v = d.primaryVelocity ?? 0;
     final flick = v.abs() > 450;
-    final commit = _dragDx.abs() > w * .18 || flick;
-    if (!commit) { _settleTo(0, null); return; }
+    final dx = _drag.value;
+    final commit = dx.abs() > w * .18 || flick;
+    if (!commit) { _settleTo(0, null, flick: flick); return; }
     // الاتجاه من الإشارة الأقوى: الخطفة السريعة بتحسم بالسرعة، مش بآخر مسافة صغيرة.
     // التطبيق RTL: التاب اللي بعده في الترتيب قاعد على الشمال، فالسحب لليمين هو اللي بيجيبه.
     // يعني: سحب لليمين = التاب اللي بعده، وسحب لليسار = اللي قبله.
-    final rightward = flick ? v > 0 : _dragDx > 0;
+    final rightward = flick ? v > 0 : dx > 0;
     final step = rightward ? 1 : -1;
-    final n = _pages.length;
+    final n = _builtPages.length;
     // الصفحة بتكمل في نفس اتجاه الصباع، مش ترجع بالعكس
-    _settleTo(rightward ? w : -w, ((_safeTab + step) % n + n) % n);
+    _settleTo(rightward ? w : -w, ((_safeTab + step) % n + n) % n, flick: flick);
   }
 
-  void _settleTo(double target, int? newTab) {
-    _animFrom = _dragDx;
+  void _settleTo(double target, int? newTab, {bool flick = false}) {
+    _animFrom = _drag.value;
     _animTo = target;
     _pendingTab = newTab;
+    // خطفة سريعة = حركة أقصر، عشان ماتحسش إنها بتبطأ فجأة
+    _swipeAnim.duration = Duration(milliseconds: flick ? 190 : 280);
     _swipeAnim.forward(from: 0);
   }
 
@@ -7567,6 +7591,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   @override void dispose() {
     _netTimer?.cancel();
     _swipeAnim.dispose();
+    _drag.dispose();
     _peekScroll.dispose();
     LocalAlerts.instance.revision.removeListener(_refreshLocalUnread);
     WidgetsBinding.instance.removeObserver(this);
@@ -7979,7 +8004,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     onPopInvokedWithResult: (didPop, _) {
       if (didPop) return;
       if (_calcOpen) { setState(() => _calcOpen = false); return; }
-      if (_safeTab != 0) { setState(() { tab = 0; _dragDx = 0; }); return; }
+      if (_safeTab != 0) { setState(() => tab = 0); _drag.value = 0; return; }
     },
     child: Directionality(textDirection: TextDirection.rtl, child: Scaffold(
     drawerScrimColor: Colors.black.withValues(alpha: .22),
@@ -8034,29 +8059,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         onHorizontalDragEnd: _swipeEnd,
         child: ClipRect(child: LayoutBuilder(builder: (ctx, cons) {
           final w = cons.maxWidth;
-          final n = _pages.length;
-          // الصفحة اللي بتدخل لازم تكون نفس اللي السحب هينتهي عليها:
-          // يمين = اللي بعدها (بتيجي من الشمال)، شمال = اللي قبلها (بتيجي من اليمين).
-          final rightward = _dragDx > 0;
-          final peek = _dragDx == 0 ? null : ((_safeTab + (rightward ? 1 : -1)) % n + n) % n;
-          return Stack(children: [
-            Transform.translate(offset: Offset(_dragDx, 0), child: IndexedStack(index: _safeTab, children: _pages)),
-            if (peek != null)
-              Positioned.fill(child: Transform.translate(
-                offset: Offset(_dragDx + (rightward ? -w : w), 0),
-                child: PrimaryScrollController(
-                  controller: _peekScroll,
-                  child: KeyedSubtree(key: const ValueKey('swipe-peek'), child: _pages[peek]),
-                ),
-              )),
-          ]);
+          // الصفحات بتتبني مرة واحدة كـchild ثابت، والحركة لوحدها اللي بتعيد الرسم
+          return ValueListenableBuilder<double>(
+            valueListenable: _drag,
+            child: IndexedStack(index: _safeTab, children: _builtPages),
+            builder: (_, dx, child) {
+              final peek = _peekPage;
+              return Stack(children: [
+                Transform.translate(offset: Offset(dx, 0), child: child),
+                if (dx != 0 && peek != null)
+                  Positioned.fill(child: Transform.translate(
+                    offset: Offset(dx + (dx > 0 ? -w : w), 0),
+                    child: PrimaryScrollController(
+                      controller: _peekScroll,
+                      child: KeyedSubtree(key: const ValueKey('swipe-peek'), child: peek),
+                    ),
+                  )),
+              ]);
+            },
+          );
         })),
       )),
     ],
     ),
       Positioned.fill(child: CalcOverlay(open: _calcOpen, onClose: () => setState(() => _calcOpen = false))),
     ]),
-    bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: NavigationBar(selectedIndex: _safeTab, onDestinationSelected: (v) => setState(() { tab = v; _dragDx = 0; }), destinations: _destinations)))));
+    bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: NavigationBar(selectedIndex: _safeTab, onDestinationSelected: (v) { setState(() => tab = v); _drag.value = 0; }, destinations: _destinations)))));
 }
 
 /// جدول أعرض من الشاشة: شريط تمرير ظاهر على طول عشان المستخدم يعرف إن فيه
