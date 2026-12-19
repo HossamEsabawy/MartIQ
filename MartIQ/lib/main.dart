@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.4';
+const appVersion = '3.1.5';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -7497,12 +7497,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     if (_dragBlocked) { _dragBlocked = false; return; }
     final w = MediaQuery.of(context).size.width;
     final v = d.primaryVelocity ?? 0;
-    // حساسية عالية: ١٨٪ من العرض أو حركة سريعة قصيرة
-    final commit = _dragDx.abs() > w * .18 || v.abs() > 450;
+    final flick = v.abs() > 450;
+    final commit = _dragDx.abs() > w * .18 || flick;
     if (!commit) { _settleTo(0, null); return; }
-    final dir = _dragDx < 0 ? 1 : -1; // سحب لليسار = التاب اللي بعده
+    // الاتجاه من الإشارة الأقوى: الخطفة السريعة بتحسم بالسرعة، مش بآخر مسافة صغيرة.
+    // والسحب لليسار = التاب اللي بعده (الرئيسية ← المخزون).
+    final leftward = flick ? v < 0 : _dragDx < 0;
+    final step = leftward ? 1 : -1;
     final n = _pages.length;
-    _settleTo(dir * w, ((_safeTab + dir) % n + n) % n);
+    // الصفحة بتكمل في نفس اتجاه الصباع، مش ترجع بالعكس
+    _settleTo(leftward ? -w : w, ((_safeTab + step) % n + n) % n);
   }
 
   void _settleTo(double target, int? newTab) {
