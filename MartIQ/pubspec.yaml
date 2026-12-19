@@ -1,7 +1,7 @@
 name: martiq
 description: Offline inventory and sales assistant for local shops.
 publish_to: 'none'
-version: 3.1.15+198
+version: 3.1.16+199
 environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
@@ -32,3 +32,4 @@ flutter:
     - assets/splash.png
     - assets/wa.png
     - assets/calc_fab.png
+    - assets/calc_fab_light.png

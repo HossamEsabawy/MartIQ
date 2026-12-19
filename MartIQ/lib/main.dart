@@ -345,7 +345,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.15';
+const appVersion = '3.1.16';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
@@ -441,8 +441,51 @@ class SecureSessionStorage extends LocalStorage {
 const supabaseAnonKey = 'sb_publishable_e5uiMI-cpCjIQN6mHaSjQQ_uIj1B9UQ';
 
 // true لما Supabase يشتغل. لو النت وقع أو التهيئة فشلت، التطبيق بيكمل محلي بالكامل.
+/// قرار بوابة الدعوة من رد السيرفر — دالة نقية عشان تتختبر لوحدها.
+class InviteDecision {
+  final bool blocked;
+  final String reason;
+  final DateTime? expiresAt;
+  final DateTime? serverNow;
+  final String code;
+  /// رد ناقص أو «سليم» من غير تاريخ انتهاء
+  final bool incomplete;
+  const InviteDecision({required this.blocked, required this.reason, this.expiresAt, this.serverNow, this.code = '', this.incomplete = false});
+}
+
+InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
+  bool? valid;
+  var reason = '';
+  DateTime? until;
+  DateTime? serverNow;
+  var code = fallbackCode;
+  if (res is Map) {
+    final v = res['valid'];
+    if (v is bool) valid = v;
+    reason = '${res['reason'] ?? ''}'.trim();
+    until = DateTime.tryParse('${res['expires_at'] ?? ''}');
+    serverNow = DateTime.tryParse('${res['server_now'] ?? ''}');
+    final c = res['code'];
+    if (c is String && c.trim().isNotEmpty) code = c.trim();
+  }
+  // مفيش «سليم» افتراضي ومفيش تاريخ مخترع: أي رد مش مفهوم = مقفول
+  if (valid == null || (valid == true && until == null)) {
+    return InviteDecision(blocked: true, reason: 'unknown', code: code, incomplete: true);
+  }
+  final expired = inviteExpiredAt(until, serverNow ?? DateTime.now());
+  return InviteDecision(
+    blocked: !valid || expired,
+    reason: expired ? 'expired' : reason,
+    expiresAt: until,
+    serverNow: serverNow,
+    code: code,
+  );
+}
+
 /// للتستات بس: بتخلي بوابة الدعوة ما تمنعش الكتابة في اختبارات الشاشات.
-bool inviteGateBypassForTests = false;
+/// مقفول دايمًا في نسخة الإنتاج (const من البيئة)، وبيتفتح في التستات بس.
+const bool kInviteGateBypassEnv = bool.fromEnvironment('MARTIQ_TEST_INVITE_BYPASS');
+bool inviteGateBypassForTests = kInviteGateBypassEnv;
 
 bool cloudReady = false;
 bool _supabaseInited = false;
@@ -2178,6 +2221,91 @@ Future<void> ensureReturnsTable(Database d) async {
 const int kOrderMin = 10000;
 const int kOrderMax = 99999;
 
+/// «الأجهزة النشطة»: كل الأجهزة اللي داخلة بنفس الحساب — عرض بس.
+class ActiveDevicesPage extends StatefulWidget {
+  final Future<(List<ActiveDevice>, DateTime?)> Function()? load;
+  const ActiveDevicesPage({super.key, this.load});
+  @override State<ActiveDevicesPage> createState() => _ActiveDevicesPageState();
+}
+
+class _ActiveDevicesPageState extends State<ActiveDevicesPage> {
+  bool loading = true;
+  bool refreshing = false;
+  List<ActiveDevice> devices = const [];
+  DateTime? cacheAt;
+  String myDeviceId = '';
+  bool tagConflict = false;
+
+  @override void initState() { super.initState(); _boot(); }
+
+  Future<void> _boot() async {
+    try { myDeviceId = await deviceId(); } catch (_) { myDeviceId = ''; }
+    final prefs = await SharedPreferences.getInstance();
+    tagConflict = prefs.getBool(accountScopedKey('tag_conflict')) ?? false;
+    final (list, at) = await (widget.load ?? cachedDevices)();
+    if (!mounted) return;
+    setState(() { devices = list; cacheAt = at; loading = false; });
+    // محاولة تحديث من السيرفر في الخلفية (لو فيه نت)
+    if (widget.load == null) {
+      setState(() => refreshing = true);
+      final fresh = await syncDevicesRegistry();
+      if (!mounted) return;
+      final p2 = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        refreshing = false;
+        tagConflict = p2.getBool(accountScopedKey('tag_conflict')) ?? tagConflict;
+        if (fresh != null) { devices = fresh; cacheAt = DateTime.now(); }
+      });
+    }
+  }
+
+  String _when(DateTime? d) {
+    if (d == null) return 'لسه ما ظهرش';
+    final diff = DateTime.now().difference(d);
+    if (diff.inMinutes < 2) return 'الآن';
+    if (diff.inMinutes < 60) return 'قبل ${diff.inMinutes} دقيقة';
+    if (diff.inHours < 24) return 'قبل ${diff.inHours} ساعة';
+    return 'قبل ${diff.inDays} يوم';
+  }
+
+  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+    appBar: AppBar(title: const Text('الأجهزة النشطة'), actions: [
+      if (refreshing) const Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))),
+    ]),
+    body: loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 20), children: [
+      if (devices.isEmpty) Padding(padding: const EdgeInsets.only(top: 30), child: Center(child: Text('مفيش أجهزة مسجلة', style: TextStyle(color: muted, fontSize: 14)))),
+      for (final d in devices) Padding(padding: const EdgeInsets.only(bottom: 10), child: _card(d)),
+      if (tagConflict) Padding(padding: const EdgeInsets.only(bottom: 10), child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: danger.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)), child: Row(children: [
+        Icon(Icons.warning_amber_rounded, size: 18, color: danger),
+        const SizedBox(width: 8),
+        Expanded(child: Text('كود جهازك مستعمل على جهاز تاني. غيّره من إعدادات الحساب.', style: TextStyle(color: navy, fontSize: 12))),
+      ]))),
+      if (cacheAt != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر تحديث: ${_when(cacheAt)}', style: TextStyle(color: muted, fontSize: 11))),
+    ]),
+  ));
+
+  Widget _card(ActiveDevice d) {
+    final mine = d.deviceId == myDeviceId;
+    final faded = !d.active;
+    return Opacity(
+      opacity: faded ? 0.55 : 1,
+      child: Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
+        Container(width: 40, height: 40, decoration: BoxDecoration(color: softFill, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.smartphone, size: 20, color: faded ? muted : sage)),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Flexible(child: Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14))),
+            if (mine) Padding(padding: const EdgeInsets.only(right: 6), child: Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: sage.withValues(alpha: .16), borderRadius: BorderRadius.circular(20)), child: Text('الجهاز الحالي', style: TextStyle(color: sage, fontSize: 10.5, fontWeight: FontWeight.w800)))),
+          ]),
+          const SizedBox(height: 3),
+          Text('${d.tag} · ${_when(d.lastSeen)}${d.active ? '' : ' · غير نشط'}', style: TextStyle(color: muted, fontSize: 11.5)),
+        ])),
+      ]))),
+    );
+  }
+}
+
 /// «عمليات لم تتزامن»: كل صف اترفض في المزامنة، ظاهر للمستخدم مع إعادة محاولة.
 class UnsyncedPage extends StatefulWidget {
   /// مصدر الصفوف — بيتغير في التستات بس.
@@ -2256,6 +2384,85 @@ class _UnsyncedPageState extends State<UnsyncedPage> {
   ));
 }
 
+/// جهاز مسجّل على نفس الحساب (للعرض بس — مفيش تحكم من الكارت).
+class ActiveDevice {
+  final String tag;
+  final String deviceId;
+  final String name;
+  final DateTime? lastSeen;
+  const ActiveDevice({required this.tag, required this.deviceId, required this.name, this.lastSeen});
+
+  bool get active => lastSeen != null && DateTime.now().difference(lastSeen!) < const Duration(days: 7);
+
+  Map<String, Object?> toJson() => {'tag': tag, 'device_id': deviceId, 'name': name, 'last_seen': lastSeen?.toIso8601String()};
+
+  static ActiveDevice fromJson(Map<String, Object?> m) => ActiveDevice(
+        tag: '${m['tag'] ?? ''}',
+        deviceId: '${m['device_id'] ?? ''}',
+        name: '${m['name'] ?? ''}',
+        lastSeen: DateTime.tryParse('${m['last_seen'] ?? ''}'),
+      );
+}
+
+/// آخر مرة اتحدّثت فيها قائمة الأجهزة (للكاش الأوفلاين).
+String devicesCacheAtKey() => accountScopedKey('devices_cache_at');
+String devicesCacheKey() => accountScopedKey('devices_cache');
+
+/// يسجّل الجهاز الحالي على السيرفر (آخر ظهور + الاسم) ويرجّع قائمة الأجهزة.
+Future<List<ActiveDevice>?> syncDevicesRegistry({bool push = true}) async {
+  try {
+    final uid = cloudReady ? Supabase.instance.client.auth.currentUser?.id : null;
+    if (uid == null) return null;
+    final tag = await deviceTag();
+    final me = await deviceId();
+    final prefs = await SharedPreferences.getInstance();
+    if (push) {
+      await Supabase.instance.client.from('device_tags').upsert({
+        'user_id': uid,
+        'tag': tag,
+        'device_id': me,
+        'device_name': 'جهاز $tag',
+        'last_seen': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, onConflict: 'user_id,tag');
+    }
+    final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id, device_name, last_seen').eq('user_id', uid);
+    // تعارض: نفس الكود مسجل على جهاز تاني في نفس الحساب
+    final clash = (rows as List).any((r) => '${(r as Map)['tag'] ?? ''}' == tag && '${r['device_id'] ?? ''}'.trim() != me);
+    await prefs.setBool(accountScopedKey('tag_conflict'), clash);
+    final list = (rows as List).map((r) {
+      final m = Map<String, Object?>.from(r as Map);
+      return ActiveDevice.fromJson({
+        'tag': m['tag'],
+        'device_id': m['device_id'],
+        'name': m['device_name'] ?? 'جهاز ${m['tag']}',
+        'last_seen': m['last_seen'],
+      });
+    }).toList()
+      ..sort((a, b) => (b.lastSeen ?? DateTime(2000)).compareTo(a.lastSeen ?? DateTime(2000)));
+    await prefs.setString(devicesCacheKey(), jsonEncode(list.map((d) => d.toJson()).toList()));
+    await prefs.setString(devicesCacheAtKey(), DateTime.now().toIso8601String());
+    return list;
+  } catch (e) {
+    logIt('MartIQ devices registry: $e');
+    return null;
+  }
+}
+
+/// قائمة الأجهزة من الكاش (بتشتغل أوفلاين) ومعاها وقت آخر تحديث.
+Future<(List<ActiveDevice>, DateTime?)> cachedDevices() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(devicesCacheKey());
+    final at = DateTime.tryParse(prefs.getString(devicesCacheAtKey()) ?? '');
+    if (raw == null || raw.isEmpty) return (<ActiveDevice>[], at);
+    final list = (jsonDecode(raw) as List).map((e) => ActiveDevice.fromJson(Map<String, Object?>.from(e as Map))).toList();
+    return (list, at);
+  } catch (e) {
+    return (<ActiveDevice>[], null);
+  }
+}
+
 /// كود الجهاز: حرف لاتين كبير + حرف أو رقم (AB أو A1) بيتحطوا قبل رقم الأوردر الجديد.
 /// الأوردرات القديمة (OR-10001) بتفضل بأرقامها زي ما هي.
 const String kDeviceTagKey = 'device_tag';
@@ -2281,18 +2488,22 @@ Future<String> deviceId() async {
 }
 
 /// كود الجهاز الحالي. بيتولّد تلقائيًا أول مرة، والمستخدم يقدر يغيّره من الإعدادات.
+/// الكود مربوط بالجهاز + الحساب: كل حساب على نفس الموبايل ليه كوده المستقل،
+/// ومش بيقرا كود حساب تاني.
+String deviceTagKey() => accountScopedKey(kDeviceTagKey);
+
 Future<String> deviceTag() async {
   final prefs = await SharedPreferences.getInstance();
-  final saved = (prefs.getString(kDeviceTagKey) ?? '').trim().toUpperCase();
+  final saved = (prefs.getString(deviceTagKey()) ?? '').trim().toUpperCase();
   if (isValidDeviceTag(saved)) return saved;
   final tag = _randomDeviceTag();
-  await prefs.setString(kDeviceTagKey, tag);
+  await prefs.setString(deviceTagKey(), tag);
   return tag;
 }
 
 Future<void> saveDeviceTag(String tag) async {
   final prefs = await SharedPreferences.getInstance();
-  await prefs.setString(kDeviceTagKey, tag.trim().toUpperCase());
+  await prefs.setString(deviceTagKey(), tag.trim().toUpperCase());
 }
 
 /// كود جديد عند التعارض مع جهاز تاني.
@@ -4262,7 +4473,7 @@ class AccountStore {
       // 429: نبعد الزرار شوية. مدة الانتظار اللي السيرفر بيبعتها في هيدر مش بتوصل من SDK،
       // فبنستخدم دقيقة، والرسالة نفسها بتقول للمستخدم يستنى.
       if (e.status == 429) return AuthSendRefused(m.isEmpty ? 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى' : m, 60);
-      if (e.status == 503) return AuthSendRefused(m.isEmpty ? 'السيرفر مشغول شوية دلوقتي، جرّب تاني بعد دقيقة' : m);
+      if (e.status == 503) return AuthSendRefused(m.isEmpty ? 'الخادم مشغول شوية دلوقتي، جرّب تاني بعد دقيقة' : m);
       if (e.status == 400 || e.status == 405) {
         // مشكلة في التطبيق نفسه: مفيش شاشة كود، بنعرض السبب وبس
         return AuthSendRefused(m.isEmpty ? kGenericError : m);
@@ -4314,8 +4525,8 @@ class AccountStore {
       final m = (d is Map) ? '${d['message'] ?? ''}'.trim() : '';
       final code = (d is Map) ? '${d['code'] ?? ''}'.trim() : '';
       if (e.status == 401) throw AuthSendRefused(m.isEmpty ? 'الجلسة انتهت. اطلب كود استعادة جديد وحاول تاني.' : m, 0, 'invalid_session');
-      if (e.status == 429) throw AuthSendRefused(m.isEmpty ? 'السيرفر مشغول شوية دلوقتي. جرّب تاني بعد دقيقة.' : m, 60, code);
-      if (e.status == 503) throw AuthSendRefused(m.isEmpty ? 'السيرفر مشغول شوية دلوقتي. جرّب تاني بعد دقيقة.' : m, 0, code);
+      if (e.status == 429) throw AuthSendRefused(m.isEmpty ? 'الخادم مشغول شوية دلوقتي. جرّب تاني بعد دقيقة.' : m, 60, code);
+      if (e.status == 503) throw AuthSendRefused(m.isEmpty ? 'الخادم مشغول شوية دلوقتي. جرّب تاني بعد دقيقة.' : m, 0, code);
       throw AuthSendRefused(m.isEmpty ? kGenericError : m, 0, code);
     } catch (e) {
       throw AuthSendRefused(friendlyError(e));
@@ -4340,58 +4551,27 @@ class AccountStore {
     if (!cloudReady) { await loadInviteState(); return; }
     try {
       if (Supabase.instance.client.auth.currentUser == null) { inviteChecked = true; return; }
-      // الدالة الجديدة (لو اتعملت على السيرفر) بترجّع تاريخ الانتهاء والتفعيل صريحين،
-      // ولو لسه مش موجودة بنرجع للدالة القديمة زي ما هي.
-      Object? res;
-      try {
-        res = await Supabase.instance.client.rpc('my_invite_status_v2').timeout(const Duration(seconds: 12));
-      } catch (_) {
-        res = await Supabase.instance.client.rpc('my_invite_status').timeout(const Duration(seconds: 12));
-      }
-      // مفيش «سليم» افتراضي: أي رد مش مفهوم بيخلي الحكم للمحفوظ على الجهاز
-      bool? valid;
-      var reason = '';
-      DateTime? until = inviteValidUntil;
-      String code = inviteCode;
-      if (res is Map) {
-        final v = res['valid'] ?? res['is_valid'] ?? res['ok'];
-        if (v is bool) valid = v;
-        reason = '${res['reason'] ?? res['message'] ?? ''}'.trim();
-        final raw = res['valid_until'] ?? res['expires_at'] ?? res['expires'] ?? res['expiry'];
-        final parsed = raw == null ? null : DateTime.tryParse('$raw');
-        if (parsed != null) until = parsed;
-        final c = res['code'] ?? res['invite_code'];
-        if (c is String && c.trim().isNotEmpty) code = c.trim();
-      } else if (res is bool) {
-        valid = res;
-      }
-      if (valid == null) {
-        // رد غريب (200 بجسم فاضي أو نص): منفتحش التطبيق بسببه
-        logIt('MartIQ invite status: unreadable answer, using saved state');
-        await loadInviteState();
+      // دالة واحدة بس (v2). مفيش رجوع للنسخة القديمة: لو فشلت أو رجعت رد ناقص،
+      // الحكم يبقى للمحفوظ على الجهاز (fail-closed) ومش بنخترع تاريخ انتهاء.
+      final Object? res = await Supabase.instance.client.rpc('my_invite_status_v2').timeout(const Duration(seconds: 12));
+      final d = decideInviteFromServer(res, fallbackCode: inviteCode);
+      if (d.incomplete) {
+        // رد ناقص، أو «سليم» من غير تاريخ انتهاء: نقفل بدل ما نخترع تاريخ
+        logIt('MartIQ invite status: incomplete answer, failing closed');
+        inviteBlocked = true;
+        inviteReason = 'unknown';
+        inviteChecked = true;
+        await _persistInviteState();
         return;
       }
-      // أساس المدة من السيرفر (تاريخ التفعيل/إنشاء الحساب)، وإلا أول مرة نشوف الكود سليم
-      DateTime? base = inviteBase;
-      if (res is Map) {
-        final rawBase = res['granted_at'] ?? res['activated_at'] ?? res['started_at'] ?? res['account_created_at'] ?? res['created_at'];
-        final parsedBase = rawBase == null ? null : DateTime.tryParse('$rawBase');
-        if (parsedBase != null) base = parsedBase;
-      }
-      if (valid && base == null) base = DateTime.now();
-      inviteBase = valid ? base : inviteBase;
-      if (valid && until == null && base != null) until = base.add(const Duration(days: inviteWindowDays));
-      inviteServerAt = DateTime.now();
-      if (valid) {
-        // تاريخ السيرفر هو المرجع: بيحل محل المحلي، أطول أو أقصر
-        inviteExpiresAt = until;
-        inviteValidUntil = until;
-      }
-      // السيرفر قال سليم لكن تاريخه عدّى ← قفل زي المنتهي
-      final expiredByServer = valid && inviteExpiredAt(inviteExpiresAt, inviteTrustedNow);
-      inviteBlocked = !valid || expiredByServer;
-      inviteReason = expiredByServer ? 'expired' : reason;
-      if (code.isNotEmpty) inviteCode = code;
+      // ساعة السيرفر هي المرجع بدل ساعة الجهاز: تصحيح تلقائي لو ساعة الجهاز اتقدّمت
+      if (d.serverNow != null) inviteServerAt = d.serverNow;
+      inviteExpiresAt = d.expiresAt;
+      inviteValidUntil = d.expiresAt;
+      if (!d.blocked && d.expiresAt != null) inviteBase = d.expiresAt!.subtract(const Duration(days: inviteWindowDays));
+      inviteBlocked = d.blocked;
+      inviteReason = d.reason;
+      if (d.code.isNotEmpty) inviteCode = d.code;
       inviteChecked = true;
       await _touchInviteTrusted();
       await _persistInviteState();
@@ -4699,7 +4879,7 @@ class AccountStore {
     // آخر حالة معروفة للحساب من الجهاز — عشان الأدمن يفضل أدمن وهو أوفلاين
     try {
       final prefs = await SharedPreferences.getInstance();
-      isAdmin = false; // مفيش اعتماد على فلاج محفوظ: الأدمن بيتأكد من السيرفر كل مرة
+      isAdmin = false; // مفيش اعتماد على فلاج محفوظ: الأدمن بيتأكد من الخادم كل مرة
       // لكن آخر حالة معروفة بتفضل على الجهاز عشان التاب ما يختفيش أوفلاين
       isAdminCached = prefs.getBool(accountScopedKey('is_admin')) ?? isAdminCached;
       isFrozen = prefs.getBool(accountScopedKey('is_frozen')) ?? false;
@@ -6126,7 +6306,8 @@ class SyncService {
               var retried = false;
               try {
                 final used = await _usedOrderNos(db.db);
-                final tag = await newDeviceTag();
+                // كود الجهاز مبيتغيّرش أوتوماتيك: بناخد رقم جديد بنفس الكود
+                final tag = await deviceTag();
                 final n = _nextFreeOrderNo((await _seq5(db.db)) + 1, used, tag);
                 await _saveSeq5(db.db, n);
                 final newNo = formatOrderNo(n, tag);
@@ -6313,6 +6494,8 @@ class SyncService {
         logIt('MartIQ sync failed tables: ${failed.join(', ')}');
         return 'لم تكتمل المزامنة، حاول بعد قليل';
       }
+      // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
+      unawaited(syncDevicesRegistry());
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -7537,10 +7720,10 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     final msg = '${r['server_message'] ?? ''}'.trim();
     if (msg.isNotEmpty && !msg.toLowerCase().contains('exception')) return msg;
     switch ('${r['server_code'] ?? ''}') {
-      case 'MQS01': return 'المخزون على السيرفر مش كفاية للحركة دي';
+      case 'MQS01': return 'المخزون على الخادم مش كفاية للحركة دي';
       case 'LOCAL': return 'السطر ناقص بيانات ومحتاج يتسجل من جديد';
     }
-    return 'السيرفر رفض السطر';
+    return 'الخادم رفض السطر';
   }
 
   String _detail(Map<String, Object?> r) {
@@ -7667,7 +7850,7 @@ class _RejectedNoticeState extends State<RejectedNotice> {
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text('$count سطر مرفوض', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: navy)),
                 const SizedBox(height: 2),
-                Text('السيرفر رفضها ومحتاجة مراجعة', style: TextStyle(fontSize: 11, color: muted)),
+                Text('الخادم رفضها ومحتاجة مراجعة', style: TextStyle(fontSize: 11, color: muted)),
               ])),
               Icon(Icons.chevron_left, size: 20, color: muted),
             ]),
@@ -7746,7 +7929,7 @@ class _PushedPageState extends State<_PushedPage> {
 }
 
 /// زرار الحاسبة العائم: نفس الشكل والمكان والظل في كل الشاشات.
-Widget calcFabButton(VoidCallback onTap) => Tooltip(
+Widget calcFabButton(VoidCallback onTap, {bool? forceLight}) => Tooltip(
   message: 'الحاسبة',
   child: GestureDetector(
     onTap: onTap,
@@ -7756,11 +7939,15 @@ Widget calcFabButton(VoidCallback onTap) => Tooltip(
         shape: BoxShape.circle,
         // الوضع العادي: حد رفيع شبه ظل عشان حدود الأيقونة تبان على الخلفية الفاتحة.
         // الوضع المظلم: نفس الظل بالظبط، اللون بس أبيض بشفافية قليلة عشان يبان ظل مش حلقة.
-        boxShadow: activePalette.value == darkPalette
+        boxShadow: (forceLight ?? (activePalette.value != darkPalette)) == false
             ? const [BoxShadow(color: Color(0x1FFFFFFF), blurRadius: 6, spreadRadius: 1.5, offset: Offset.zero)]
-            : const [BoxShadow(color: Color(0x241F3449), blurRadius: 6, spreadRadius: 1.5, offset: Offset.zero)],
+            : const [BoxShadow(color: Color(0x141F3449), blurRadius: 1.5, spreadRadius: 0, offset: Offset.zero)],
       ),
-      child: Image.asset(kCalculatorIconAsset, width: 56, height: 56, fit: BoxFit.contain),
+      child: Image.asset(
+        // الوضع العادي: الأيقونة الجديدة. الوضع المظلم: الأيقونة القديمة زي ما هي
+        (forceLight ?? (activePalette.value != darkPalette)) ? kCalculatorIconAssetLight : kCalculatorIconAsset,
+        width: 56, height: 56, fit: BoxFit.contain,
+      ),
     ),
   ),
 );
@@ -7995,7 +8182,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
             child: Row(children: [
               Expanded(flex: 5, child: Text('${r['product_name'] ?? '-'}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: navy))),
               Expanded(flex: 2, child: Text('${r['code'] ?? ''}', textAlign: TextAlign.center, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: navy))),
-              Expanded(flex: 3, child: Text('${r['order_no'] ?? '—'}', textAlign: TextAlign.center, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 11, color: muted))),
+              Expanded(flex: 3, child: Text('${r['order_no'] ?? '—'}', textAlign: TextAlign.center, textDirection: TextDirection.ltr, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: muted))),
               Expanded(flex: 2, child: Text('${money.format(_revenue(r))}', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: navy))),
             ]),
           ),
@@ -8109,6 +8296,8 @@ const double kFabClear = 76;
 
 /// أيقونة زرار الحاسبة العائم — أيقونة المستخدم زي ما هي، من غير أي تعديل.
 const String kCalculatorIconAsset = 'assets/calc_fab.png';
+/// أيقونة زر الحاسبة في الوضع العادي بس.
+const String kCalculatorIconAssetLight = 'assets/calc_fab_light.png';
 
 /// لون التلات أزرار في الرئيسية: سادة، بدون تدرج، في الفاتح والمظلم.
 const Color kHomeActionColor = Color(0xFF2C4A64);
@@ -8680,12 +8869,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         const SizedBox(height: 10),
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
           _sideCard(Icons.description_outlined, 'تقرير', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportsPage())); }, subtitle: 'ملخص المحل بالعربي'),
+          _sideCard(Icons.devices_outlined, 'الأجهزة النشطة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ActiveDevicesPage())); }),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
           _darkModeCard(),
           _sideCard(Icons.chat_bubble_outline, 'تواصل معنا', () { Navigator.pop(context); _contactWhatsapp(); }, subtitle: 'تواصل معنا على واتساب', tint: const Color(0xFF25D366)),
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
-          _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور السيرفر رفضها', tint: warnInk),
+          _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
           _sideCard(Icons.lock_outline_rounded, 'رمز القفل', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => PinScreen(mode: PinLock.instance.hasPin ? PinMode.change : PinMode.create))); }, subtitle: 'تغيير رمز قفل الحساب'),
           _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
           if (SyncService.lastErrorDetail.isNotEmpty)
@@ -9425,6 +9615,7 @@ class _ManagementPageState extends State<ManagementPage> {
             ? DropdownButtonFormField<int?>(
                 initialValue: retSupplierId,
                 isDense: true,
+                isExpanded: true,
                 decoration: InputDecoration(hintText: 'المورد (اختياري)', hintStyle: TextStyle(fontSize: 13, color: muted), isDense: true, filled: true, fillColor: fieldBg, contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
                 items: [
                   const DropdownMenuItem<int?>(value: null, child: Text('بدون مورد', style: TextStyle(fontSize: 12.5))),
@@ -9790,7 +9981,7 @@ const String kTermsOfUse = r'''شروط الاستخدام
 4. الاستخدام المسموح
 يسمح باستخدام التطبيق للأغراض التجارية والإدارية المشروعة فقط.
 ويمنع:
-محاولة اختراق التطبيق أو السيرفر.
+محاولة اختراق التطبيق أو الخادم.
 محاولة الوصول إلى بيانات متاجر أو حسابات أخرى.
 استغلال ثغرات التطبيق أو تعطيل خدماته.
 استخدام التطبيق في أي نشاط مخالف للقوانين.
@@ -9828,6 +10019,20 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.16': [
+    'شاشة «الأجهزة النشطة»: كل أجهزتك وآخر ظهور لكل جهاز.',
+    'كود الجهاز بقى مستقلاً لكل حساب على نفس الهاتف.',
+    'تنبيه عند تعارض كود الجهاز بدل تغييره تلقائياً.',
+    'أيقونة زر الحاسبة الجديدة في الوضع الفاتح.',
+  ],
+  '3.1.15': [
+    'رقم الأوردر الجديد بيبدأ بكود الجهاز، مثل AB-10001، وتقدر تغيّر الكود من إعدادات الحساب.',
+    'مزامنة تلقائية في الخلفية أربع مرات في اليوم: ١٢ ص، ٦ ص، ١٢ م، ٦ م.',
+    'شاشة «عمليات لم تتزامن» بتعرض أي عملية اترفضت مع إعادة المحاولة.',
+    'شاشة «الأجهزة النشطة» بتعرض أجهزتك وآخر ظهور لكل جهاز.',
+    'صلاحية الكود بقت بتتحقق على الخادم كمان، مش على الجهاز بس.',
+    'لقطة التطبيقات الحديثة مقفولة، والتطبيق بيفتح على شاشة القفل.',
+  ],
   '3.1.14': [
     'صلاحية كود الدعوة بقت بتتحسب بالساعة من تاريخ التفعيل، والتطبيق بيوقف بعدها لحد ما يتفعّل كود جديد.',
   ],
@@ -10504,7 +10709,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
             Text('تم حذف المنتجات والمبيعات والمردودات والمصروفات وحسابات العملاء والموردين من الجهاز ومن السحابة. حسابك نفسه ما زال موجود.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
             if (cloudNote != null) ...[
               const SizedBox(height: 10),
-              Text('ملاحظة: فيه بيانات لسه بترجع للسيرفر من جهازك (${cloudNote!.length} جدول). اضغط «مزامنة الآن» من القائمة، ولو لسه موجودة بعدها حاول الحذف مرة تانية.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: danger)),
+              Text('ملاحظة: توجد بيانات لم تُحذف بعد على الخادم من جهازك (${cloudNote!.length == 1 ? 'جدول واحد' : '${cloudNote!.length} جداول'}). اضغط «مزامنة الآن» من القائمة، وإن بقيت بعدها فأعد محاولة الحذف.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: danger)),
             ],
             const SizedBox(height: 16),
             FilledButton(onPressed: () => Navigator.pop(context), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)), child: const Text('تمام')),
