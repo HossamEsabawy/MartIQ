@@ -9122,21 +9122,32 @@ const String kVision = 'أن نجعل إدارة المحلات التجارية
 const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
+/// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
+const Map<String, List<String>> kReleaseNotes = {
+  '3.1.7': [
+    'تم تحسين سلاسة السحب بين الصفحات.',
+  ],
+  '3.1.6': [
+    'تم إصلاح سلوك السحب بين الصفحات؛ فأصبحت الصفحة الظاهرة أثناء السحب هي نفسها التي يستقر عليها الإصدار، في الاتجاهين.',
+  ],
+};
+
 class AboutPage extends StatelessWidget {
   final VoidCallback onVersionTap;
   const AboutPage({super.key, required this.onVersionTap});
 
-  void _openWide(BuildContext context, String title, Widget body) {
+  void _openWide(BuildContext context, String title, Widget body, {bool fit = false}) {
     showDialog<void>(context: context, builder: (ctx) {
       final h = MediaQuery.of(ctx).size.height;
       final w = MediaQuery.of(ctx).size.width;
       return Directionality(textDirection: TextDirection.rtl, child: Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 46),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        child: SizedBox(
-          width: w - 24,
-          height: h * 0.80,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: w - 24, maxHeight: h * 0.80),
+          child: SizedBox(
+            width: w - 24,
+            child: Column(mainAxisSize: fit ? MainAxisSize.min : MainAxisSize.max, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
               child: Row(textDirection: TextDirection.rtl, children: [
@@ -9145,7 +9156,10 @@ class AboutPage extends StatelessWidget {
               ]),
             ),
             Divider(height: 1, color: line),
-            Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), child: body)),
+            if (fit)
+              Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 18), child: body))
+            else
+              Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), child: body)),
             Divider(height: 1, color: line),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -9155,7 +9169,8 @@ class AboutPage extends StatelessWidget {
                 child: const Text('موافق', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
               )),
             ),
-          ]),
+            ]),
+          ),
         ),
       ));
     });
@@ -9236,6 +9251,16 @@ class AboutPage extends StatelessWidget {
     ]),
   );
 
+  /// بند واحد من تفاصيل التحديث: نقطة صغيرة والنص بيلف لو طويل.
+  Widget _releaseLine(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(padding: const EdgeInsets.only(top: 6), child: Container(width: 5, height: 5, decoration: BoxDecoration(color: muted, shape: BoxShape.circle))),
+      const SizedBox(width: 8),
+      Expanded(child: Text(text, style: TextStyle(fontSize: 12.5, height: 1.55, color: navy))),
+    ]),
+  );
+
   Widget _wideButton(BuildContext context, String label, IconData icon, VoidCallback onTap) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: OutlinedButton.icon(
@@ -9265,7 +9290,14 @@ class AboutPage extends StatelessWidget {
           _kv('الإصدار', appVersion),
           Divider(height: 1, color: line),
           _kv('آخر تحديث', appBuildDate),
-        ]))),
+          if ((kReleaseNotes[appVersion] ?? const <String>[]).isNotEmpty) ...[
+            Divider(height: 1, color: line),
+            const SizedBox(height: 10),
+            Text('تفاصيل التحديث', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: navy)),
+            const SizedBox(height: 6),
+            for (final item in kReleaseNotes[appVersion]!) _releaseLine(item),
+          ],
+        ]), fit: true)),
       ]),
     ),
   );
