@@ -101,9 +101,10 @@ Deno.serve(async (request) => {
     try {
       const gate = await fetch(`${SUPABASE_URL}/rest/v1/rpc/martiq_invite_admit_code`, {
         method: "POST",
-        // Publishable key on purpose: this RPC is granted to anon/authenticated, the
-        // secret key answers 403 here and the counter would never run.
-        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${PUBLISHABLE_KEY}`, "content-type": "application/json" },
+        // Secret key on purpose: this RPC is granted to service_role only, so an
+        // unauthenticated caller cannot hit it directly to burn a code's or an email's
+        // counter. A publishable-key call answers 403 here and the counter never runs.
+        headers: { apikey: SECRET_KEY, authorization: `Bearer ${SECRET_KEY}`, "content-type": "application/json" },
         // scope + code + email: the per-code counter alone lets an attacker cycle codes,
         // so the same call also counts the email key.
         body: JSON.stringify({ p_scope: "signup", p_code: code, p_email: email }),
