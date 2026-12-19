@@ -35,6 +35,15 @@ jobs:
         working-directory: MartIQ
         run: flutter create . --platforms=android --org com.martiq.app
 
+      - name: Secure window bridge (FLAG_SECURE while locked)
+        working-directory: MartIQ
+        run: |
+          F=$(find android/app/src/main/kotlin -name MainActivity.kt | head -1)
+          test -n "$F"
+          PKG=$(grep -m1 '^package ' "$F" | sed 's/^package //; s/;//')
+          sed "s/__PKG__/$PKG/" tool/android/MainActivity.kt.tmpl > "$F"
+          grep -n 'package \|FLAG_SECURE\|martiq/secure' "$F"
+
       - name: Pin AGP and Kotlin, enable dependency verification
         working-directory: MartIQ
         run: |

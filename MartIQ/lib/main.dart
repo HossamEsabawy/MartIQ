@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.8';
+const appVersion = '3.1.9';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
@@ -583,32 +583,131 @@ class PinLock {
   DateTime? blockedUntil;
   DateTime? backgroundAt;
 
+  /// علامة مشفرة إن الرمز اتحط قبل كده. بتفضل موجودة حتى لو النسخة نفسها مش موجودة،
+  /// فمسح التفضيلات العادية ميفتحش التطبيق.
+  bool everSet = false;
+  /// العلامة موجودة والنسخة مش موجودة: مفيش دخول قبل تأكيد السيرفر.
+  bool needsServerConfirm = false;
+  /// رسالة فوق الرمز لما القفل يتغيّر من جهاز تاني.
+  String lockNotice = '';
+  /// ساعة مونوتونيك: الوقت اللي فات بيتقاس بالساعة دي، مش بساعة الجهاز.
+  final Stopwatch _mono = Stopwatch()..start();
+  int? _bgMonoMs;
+  /// للتست بس: ساعة بديلة عشان يتقاس العد بدون انتظار حقيقي.
+  int Function()? monoOverride;
+  int get nowMs => monoOverride?.call() ?? _mono.elapsedMilliseconds;
+
+  static const List<String> _lockKeyNames = ['pin_verifier', 'pin_salt', 'pin_iters', 'pin_version', 'pin_fails', 'pin_blocked_until'];
+
   /// نسخة محلية من القفل بتتحمّل مع بداية التطبيق.
   Future<void> loadLocal() async {
-    final p = await SharedPreferences.getInstance();
-    verifier = p.getString(accountScopedKey('pin_verifier')) ?? '';
-    salt = p.getString(accountScopedKey('pin_salt')) ?? '';
-    iters = p.getInt(accountScopedKey('pin_iters')) ?? iterations;
-    version = p.getInt(accountScopedKey('pin_version')) ?? 0;
-    fails = p.getInt(accountScopedKey('pin_fails')) ?? 0;
-    final b = p.getString(accountScopedKey('pin_blocked_until'));
-    blockedUntil = (b == null || b.isEmpty) ? null : DateTime.tryParse(b);
-    hasPin = verifier.isNotEmpty;
+    var v = '';
+    var s = '';
+    var b = '';
+    var i = iterations;
+    var ver = 0;
+    var f = 0;
+    var ever = false;
+    try {
+      final all = await lockStore.readAll();
+      v = all[accountScopedKey('pin_verifier')] ?? '';
+      s = all[accountScopedKey('pin_salt')] ?? '';
+      i = int.tryParse(all[accountScopedKey('pin_iters')] ?? '') ?? iterations;
+      ver = int.tryParse(all[accountScopedKey('pin_version')] ?? '') ?? 0;
+      f = int.tryParse(all[accountScopedKey('pin_fails')] ?? '') ?? 0;
+      b = all[accountScopedKey('pin_blocked_until')] ?? '';
+      ever = all[accountScopedKey('pin_ever_set')] == '1';
+    } catch (e) {
+      logIt('MartIQ lock read: $e');
+    }
+    if (v.isEmpty) {
+      // ترقية من نسخة قديمة: القفل كان في التفضيلات العادية. بيتنقل للمشفر ويتشال من هناك.
+      try {
+        final p = await SharedPreferences.getInstance();
+        final old = p.getString(accountScopedKey('pin_verifier')) ?? '';
+        if (old.isNotEmpty) {
+          v = old;
+          s = p.getString(accountScopedKey('pin_salt')) ?? '';
+          i = p.getInt(accountScopedKey('pin_iters')) ?? iterations;
+          ver = p.getInt(accountScopedKey('pin_version')) ?? 0;
+          f = p.getInt(accountScopedKey('pin_fails')) ?? 0;
+          b = p.getString(accountScopedKey('pin_blocked_until')) ?? '';
+          ever = true;
+        }
+        if (v.isNotEmpty) {
+          verifier = v;
+          salt = s;
+          iters = i;
+          version = ver;
+          fails = f;
+          blockedUntil = b.isEmpty ? null : DateTime.tryParse(b);
+          everSet = true;
+          final moved = await _writeSecure();
+          // بنشيل النسخة القديمة بس بعد ما المشفرة تتكتب فعلاً، وإلا القفل بيضيع
+          if (moved) {
+            for (final k in _lockKeyNames) {
+              await p.remove(accountScopedKey(k));
+            }
+          }
+        }
+      } catch (e) {
+        logIt('MartIQ lock migrate: $e');
+      }
+    }
+    verifier = v;
+    salt = s;
+    iters = i;
+    version = ver;
+    fails = f;
+    blockedUntil = (b.isEmpty) ? null : DateTime.tryParse(b);
+    everSet = ever || v.isNotEmpty;
+    needsServerConfirm = everSet && verifier.isEmpty;
+    hasPin = verifier.isNotEmpty || everSet;
     ready = true;
     unlocked = !hasPin;
+    if (v.isNotEmpty) await _writeSecure();
+  }
+
+  Future<bool> _writeSecure() async {
+    try {
+      await lockStore.write(accountScopedKey('pin_verifier'), verifier);
+      await lockStore.write(accountScopedKey('pin_salt'), salt);
+      await lockStore.write(accountScopedKey('pin_iters'), '$iters');
+      await lockStore.write(accountScopedKey('pin_version'), '$version');
+      await lockStore.write(accountScopedKey('pin_fails'), '$fails');
+      if (blockedUntil == null) {
+        await lockStore.delete(accountScopedKey('pin_blocked_until'));
+      } else {
+        await lockStore.write(accountScopedKey('pin_blocked_until'), blockedUntil!.toIso8601String());
+      }
+      if (verifier.isNotEmpty) everSet = true;
+      if (everSet) {
+        await lockStore.write(accountScopedKey('pin_ever_set'), '1');
+      } else {
+        await lockStore.delete(accountScopedKey('pin_ever_set'));
+      }
+      return true;
+    } catch (e) {
+      logIt('MartIQ lock write: $e');
+      return false;
+    }
   }
 
   Future<void> _saveLocal() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString(accountScopedKey('pin_verifier'), verifier);
-    await p.setString(accountScopedKey('pin_salt'), salt);
-    await p.setInt(accountScopedKey('pin_iters'), iters);
-    await p.setInt(accountScopedKey('pin_version'), version);
-    await p.setInt(accountScopedKey('pin_fails'), fails);
-    if (blockedUntil == null) {
-      await p.remove(accountScopedKey('pin_blocked_until'));
-    } else {
-      await p.setString(accountScopedKey('pin_blocked_until'), blockedUntil!.toIso8601String());
+    await _writeSecure();
+    needsServerConfirm = everSet && verifier.isEmpty;
+    hasPin = verifier.isNotEmpty || everSet;
+  }
+
+  /// مسح كل مفاتيح القفل من المخزن المشفر (إطفاء القفل أو مسحه من السيرفر).
+  Future<void> _wipeSecure() async {
+    try {
+      for (final k in _lockKeyNames) {
+        await lockStore.delete(accountScopedKey(k));
+      }
+      await lockStore.delete(accountScopedKey('pin_ever_set'));
+    } catch (e) {
+      logIt('MartIQ lock wipe: $e');
     }
   }
 
@@ -631,6 +730,8 @@ class PinLock {
   /// بيتأكد من الكود محليًا. شغال أوفلاين، والسيرفر مش في الطريق.
   Future<bool> check(String pin) async {
     if (!hasPin) return true;
+    // النسخة مش موجودة (اتمسحت من المخزن): مفيش فتح محلي قبل تأكيد السيرفر.
+    if (verifier.isEmpty) return false;
     if (waitLeftSec > 0) return false;
     final derived = await compute(derivePinHash, {'pin': pin, 'salt': salt, 'iterations': iters});
     if (derived == verifier) {
@@ -670,11 +771,14 @@ class PinLock {
       if (sv.isEmpty || ss.isEmpty) return false;
       final changed = sv != verifier || serverVersion != version;
       verifier = sv; salt = ss; iters = si; version = serverVersion; hasPin = true;
+      everSet = true;
+      needsServerConfirm = false;
       if (changed) {
-        // اتغير من جهاز تاني: بنقفل على طول ومهما كان مفتوح
+        // اتغير من جهاز تاني: بنقفل على طول ومهما كان مفتوح، وبنقول للمستخدم يكتب الجديد
         unlocked = false;
         fails = 0;
         blockedUntil = null;
+        lockNotice = kPinChangedNotice;
       }
       await _saveLocal();
       return changed;
@@ -704,6 +808,9 @@ class PinLock {
       verifier = derived; salt = newSalt; iters = iterations;
       version = (map['version'] is num) ? (map['version'] as num).toInt() : version + 1;
       hasPin = true; fails = 0; blockedUntil = null; unlocked = true;
+      everSet = true;
+      needsServerConfirm = false;
+      lockNotice = '';
       await _saveLocal();
       return null;
     } on PostgrestException catch (e) {
@@ -748,7 +855,10 @@ class PinLock {
     unlocked = true;
     fails = 0;
     blockedUntil = null;
-    await _saveLocal();
+    everSet = false;
+    needsServerConfirm = false;
+    lockNotice = '';
+    await _wipeSecure();
   }
 
   /// الخروج من الحساب: بننسى الحالة من الذاكرة بس. القفل المحفوظ للحساب بيفضل
@@ -763,22 +873,92 @@ class PinLock {
     fails = 0;
     blockedUntil = null;
     backgroundAt = null;
+    everSet = false;
+    needsServerConfirm = false;
+    lockNotice = '';
+    _bgMonoMs = null;
     ready = false;
   }
 
   /// القفل التلقائي بعد ٥ دقايق في الخلفية.
-  void noteBackground() { backgroundAt = DateTime.now(); }
+  /// الساعة هنا مونوتونيك: تغيير ساعة الجهاز (لورا أو لقدام) مش بيأثر على العد.
+  void noteBackground() { _bgMonoMs = nowMs; }
 
   bool resumeShouldLock() {
-    final t = backgroundAt;
-    backgroundAt = null;
-    if (t == null || !hasPin) return false;
-    return DateTime.now().difference(t).inMinutes >= lockAfterMinutes;
+    final ms = _bgMonoMs;
+    _bgMonoMs = null;
+    if (ms == null || !hasPin) return false;
+    return nowMs - ms >= lockAfterMinutes * 60000;
   }
 
   void lockNow() { if (hasPin) unlocked = false; }
 }
 
+
+/// مخزن بيانات القفل: مشفر على الجهاز، وفي التست في الذاكرة (مفيش Keystore في بيئة الاختبار).
+abstract class LockStore {
+  Future<Map<String, String>> readAll();
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+class SecureLockStore implements LockStore {
+  const SecureLockStore();
+  static const _store = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
+  static const Duration _t = Duration(seconds: 3);
+
+  @override Future<Map<String, String>> readAll() async {
+    try { return await _store.readAll().timeout(_t); } catch (_) { return <String, String>{}; }
+  }
+
+  @override Future<void> write(String key, String value) async {
+    try { await _store.write(key: key, value: value).timeout(_t); } catch (_) {}
+  }
+
+  @override Future<void> delete(String key) async {
+    try { await _store.delete(key: key).timeout(_t); } catch (_) {}
+  }
+}
+
+/// مخزن في الذاكرة: للتست بس.
+class MemoryLockStore implements LockStore {
+  final Map<String, String> data = <String, String>{};
+  @override Future<Map<String, String>> readAll() async => Map<String, String>.from(data);
+  @override Future<void> write(String key, String value) async { data[key] = value; }
+  @override Future<void> delete(String key) async { data.remove(key); }
+}
+
+/// المخزن النشط. في التست بيتحط مخزن في الذاكرة عشان مفيش قناة Keystore.
+LockStore lockStore = _defaultLockStore();
+
+LockStore _defaultLockStore() {
+  try {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return MemoryLockStore();
+  } catch (_) {}
+  return const SecureLockStore();
+}
+
+/// نافذة الجهاز: بتقفل التصوير ولقطة «التطبيقات الحديثة» وقت القفل بس.
+const MethodChannel secureWindowChannel = MethodChannel('martiq/secure');
+bool secureWindowOn = false;
+
+Future<void> setSecureWindow(bool on) async {
+  if (on == secureWindowOn) return;
+  secureWindowOn = on;
+  try {
+    await secureWindowChannel.invokeMethod('setSecure', on);
+  } catch (e) {
+    // على سطح مكتب/اختبار مفيش جسر: الشاشة بتفضل زي ما هي.
+    logIt('MartIQ secure window: $e');
+  }
+}
+
+/// القفل ظاهر دلوقتي؟
+bool appLockVisible() {
+  final pin = PinLock.instance;
+  final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
+  return AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
+}
 
 /// الاستعادة مفتوحة جوه القفل؟ الزرار الخلفي بيرجّع للرمز بدل ما يقفل التطبيق.
 final ValueNotifier<bool> pinRecoveryOpen = ValueNotifier<bool>(false);
@@ -787,6 +967,11 @@ final ValueNotifier<bool> pinRecoveryOpen = ValueNotifier<bool>(false);
 /// مفيش أي حاجة تانية على الشاشة.
 /// كلام شاشة القفل. مكان واحد عشان أي تعديل في الصياغة يبقى سطر واحد.
 const String kPinPrompt = 'اكتب رمز القفل';
+/// القفل اتغيّر من جهاز تاني: الجهاز ده بيطلب الرمز الجديد.
+const String kPinChangedNotice = 'تم تغيير رمز القفل من جهاز آخر. اكتب الرمز الجديد.';
+/// النسخة المحلية مش موجودة: مفيش دخول قبل ما السيرفر يأكد الرمز.
+const String kPinConfirmTitle = 'تأكيد رمز القفل';
+const String kPinConfirmBody = 'لازم نتأكد من رمز القفل من حسابك قبل الدخول. اتصل بالإنترنت وجرّب تاني.';
 const String kPinForgot = 'نسيت رمز القفل';
 
 class PinScreen extends StatefulWidget {
@@ -920,6 +1105,58 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
     }
   }
 
+  /// انتظار تأكيد السيرفر: النسخة المحلية مش موجودة، فمفيش كيبورد أصلاً.
+  Future<void> _confirmFromServer() async {
+    setState(() => busy = true);
+    await PinLock.instance.refreshFromServer();
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      error = PinLock.instance.needsServerConfirm ? 'مفيش اتصال. جرّب تاني.' : '';
+    });
+    AccountStore.instance.bumpRevision();
+  }
+
+  Widget _serverConfirmCard() => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+    backgroundColor: bg,
+    body: SafeArea(child: Column(children: [
+      const Spacer(flex: 2),
+      Image.asset('assets/app_logo.png', width: 62, height: 62),
+      const SizedBox(height: 14),
+      Text(kPinConfirmTitle, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: navy)),
+      const SizedBox(height: 10),
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 30), child: Text(kPinConfirmBody, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, height: 1.6, color: muted))),
+      const SizedBox(height: 18),
+      SizedBox(width: 210, child: FilledButton(
+        onPressed: busy ? null : _confirmFromServer,
+        style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 48)),
+        child: busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Text('حاول مرة أخرى', style: TextStyle(fontWeight: FontWeight.bold)),
+      )),
+      SizedBox(height: 20, child: error.isEmpty ? null : Text(error, style: TextStyle(fontSize: 12, color: danger))),
+      const Spacer(flex: 1),
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 14),
+        child: Material(
+          color: card,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: busy ? null : () => pinRecoveryOpen.value = true,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: line)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.lock_reset, size: 17, color: muted),
+                const SizedBox(width: 8),
+                Text(kPinForgot, style: TextStyle(color: navy, fontSize: 13, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    ])),
+  ));
+
   /// الاستعادة بتترسم جوه القفل نفسه: القفل فوق الـNavigator، فمفيش صفحة تتفتح فوقه.
   @override Widget build(BuildContext context) => ValueListenableBuilder<bool>(
     valueListenable: pinRecoveryOpen,
@@ -930,6 +1167,9 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
   );
 
   Widget _buildLock(BuildContext context) {
+    if (widget.mode == PinMode.unlock && !widget.preview && PinLock.instance.needsServerConfirm) {
+      return _serverConfirmCard();
+    }
     final dark = activePalette.value == darkPalette;
     final showPass = step == 'password';
     return Directionality(textDirection: TextDirection.rtl, child: Scaffold(
@@ -943,6 +1183,13 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
           Image.asset('assets/app_logo.png', width: 62, height: 62),
           const SizedBox(height: 14),
           Text(kPinPrompt, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: navy)),
+          if (!widget.preview && PinLock.instance.lockNotice.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 26),
+              child: Text(PinLock.instance.lockNotice, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.5, color: danger)),
+            ),
+          ],
           const SizedBox(height: 18),
         ],
         if (widget.mode != PinMode.unlock && _title.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 18), child: Text(_title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: navy))),
@@ -4422,6 +4669,7 @@ class AccountGate extends StatefulWidget {
 class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
   bool checking = false;
   int _dbTries = 0;
+  Timer? _pinSync;
 
   // جلسة مسترجعة: بنرسم على طول من الداتا المحلية، والسحابة بتتقرا في الخلفية
   @override void initState() {
@@ -4434,6 +4682,14 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       PinLock.instance.refreshFromServer().then((changed) {
         if (changed && mounted) AccountStore.instance.bumpRevision();
       });
+      _pinSync?.cancel();
+      // كل دقيقة: جهاز كان أوفلاين وقت التغيير بيقفل ويطلب الرمز الجديد أول ما يرجع أونلاين.
+      _pinSync = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (!mounted || !AccountStore.instance.signedIn || !PinLock.instance.hasPin) return;
+        PinLock.instance.refreshFromServer().then((changed) {
+          if (changed && mounted) AccountStore.instance.bumpRevision();
+        });
+      });
     });
     // مفيش جلسة؟ أي قفل قديم محفوظ بيتصفر قبل ما الشاشة تتبني
     if (!AccountStore.instance.signedIn) {
@@ -4443,7 +4699,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     }
   }
 
-  @override void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override void dispose() { _pinSync?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
 
   /// رجوع التطبيق للمقدمة: بنعيد فحص كود الدعوة، عشان لو اتوقف الحساب يقفل على طول.
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -4459,6 +4715,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         AccountStore.instance.bumpRevision();
       }
       AccountStore.instance.ensureSessionAlive();
+      // رجع أونلاين بعد تغيير الرمز من جهاز تاني؟ القفل بيتقفل ويطلب الجديد.
+      PinLock.instance.refreshFromServer().then((changed) {
+        if (changed && mounted) AccountStore.instance.bumpRevision();
+      });
       // (ج) تجديد الأول، وبعدين فحص الجلسة
       AccountStore.instance.refreshOnResume().then((_) => AccountStore.instance.verifySessionAlive());
       AccountStore.instance.recheckInvite();
@@ -6721,8 +6981,19 @@ Widget appLockShell(BuildContext ctx, Widget? child) => Directionality(
       // وبعد ما يتكتب كود جديد صحيح القفل بيظهر. مفيش أي صفحة تانية فوق القفل.
       final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
       final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
+      // منع التصوير شغال وقت القفل بس
+      if (showLock != secureWindowOn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => setSecureWindow(showLock));
+      }
       return Stack(children: [
-        child ?? const SizedBox.shrink(),
+        // القفل بوابة مش ستارة: المحتوى اللي تحته بيتقفل تمامًا — لا لمس ولا قراية بقارئ الشاشة.
+        AbsorbPointer(
+          absorbing: showLock,
+          child: ExcludeSemantics(
+            excluding: showLock,
+            child: child ?? const SizedBox.shrink(),
+          ),
+        ),
         if (showLock) const Positioned.fill(child: PinScreen()),
       ]);
     },
@@ -9124,6 +9395,13 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.9': [
+    'تم تقوية القفل؛ فالمحتوى الذي تحت شاشة القفل لا يستجيب للمس ولا يُقرأ بقارئ الشاشة.',
+    'تم نقل بيانات رمز القفل إلى تخزين مشفر على الجهاز.',
+    'تم منع تصوير شاشة القفل وظهورها في قائمة التطبيقات الحديثة.',
+    'الجهاز الذي كان دون اتصال يطلب رمز القفل الجديد بعد تغييره من جهاز آخر.',
+    'تم إصلاح القفل التلقائي بعد خمس دقائق.',
+  ],
   '3.1.8': [
     'تم تحسين سلاسة السحب بين الصفحات.',
     'تمت إضافة تفاصيل التحديث في شاشة الإصدار.',
