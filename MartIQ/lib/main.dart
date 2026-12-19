@@ -344,9 +344,9 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.7';
+const appVersion = '3.1.8';
 const int appBuildNumber = 77;
-const String appBuildDate = '2026-12-17';
+const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
 const commonPasswords = <String>{
   '12345678','123456789','1234567890','password','password1','qwerty123','11111111',
@@ -9124,11 +9124,16 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.8': [
+    'تم تحسين سلاسة السحب بين الصفحات.',
+    'تمت إضافة تفاصيل التحديث في شاشة الإصدار.',
+  ],
   '3.1.7': [
     'تم تحسين سلاسة السحب بين الصفحات.',
+    'تمت إضافة تفاصيل التحديث في شاشة الإصدار.',
   ],
   '3.1.6': [
-    'تم إصلاح سلوك السحب بين الصفحات؛ فأصبحت الصفحة الظاهرة أثناء السحب هي نفسها التي يستقر عليها الإصدار، في الاتجاهين.',
+    'تم إصلاح السحب بين الصفحات؛ فالصفحة التي تظهر أثناء السحب هي نفسها التي ينتهي إليها، في الاتجاهين.',
   ],
 };
 
