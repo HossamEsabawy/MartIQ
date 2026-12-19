@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.0';
+const appVersion = '3.1.1';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -838,7 +838,7 @@ class _PinScreenState extends State<PinScreen> {
           current = '';
         }
       });
-      if (ok && mounted) setState(() {});
+      if (ok && mounted) { AccountStore.instance.bumpRevision(); setState(() {}); }
       return;
     }
     if (widget.mode == PinMode.create) {
@@ -875,6 +875,7 @@ class _PinScreenState extends State<PinScreen> {
   Future<void> _save() async {
     setState(() => busy = true);
     final err = await PinLock.instance.setPin(first, password: pass.text);
+    AccountStore.instance.bumpRevision();
     if (!mounted) return;
     setState(() {
       busy = false;
@@ -1037,6 +1038,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
     final err = await PinLock.instance.clearPin(password: pwText);
     if (!mounted) return;
     setState(() { busy = false; lockOn = PinLock.instance.hasPin; if (err != null) error = err; });
+    AccountStore.instance.bumpRevision();
     if (err == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('تم إطفاء رمز القفل')));
     }
@@ -4435,10 +4437,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
       // قفل الحساب بيتسأل بعد شاشة البداية وقبل أي محتوى
+      // القفل اختياري: شاشة القفل بترسم فوق الـNavigator نفسها (شوف MaterialApp.builder)،
+      // ومفيش رمز معناها إن التطبيق بيفتح عادي — مفيش إجبار على إنشاء رمز.
       final pin = PinLock.instance;
       if (!pin.ready) return const BrandSplash();
-      if (pin.hasPin && !pin.unlocked) return const PinScreen();
-      if (!pin.hasPin) return const PinScreen(mode: PinMode.create);
       // التطبيق بيفتح على شاشة البيع على الدوام، و«إدارة الحسابات» من القائمة الجانبية
       return HomePage(onSignOut: () async { await store.signOut(); });
     },
@@ -6599,6 +6601,23 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
   }
 }
 
+/// غلاف التطبيق: القفل بيترسم فوق الـNavigator نفسه، فأي صفحة مفتوحة (تقارير، فورم منتج،
+/// أي حاجة) بتبقى تحته ومش شايفاها ولا قابلة للاستخدام لما التطبيق يقفل.
+Widget appLockShell(BuildContext ctx, Widget? child) => Directionality(
+  textDirection: TextDirection.rtl,
+  child: ValueListenableBuilder<int>(
+    valueListenable: AccountStore.instance.revision,
+    builder: (_, __, ___) {
+      final pin = PinLock.instance;
+      final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked;
+      return Stack(children: [
+        child ?? const SizedBox.shrink(),
+        if (showLock) const Positioned.fill(child: PinScreen()),
+      ]);
+    },
+  ),
+);
+
 class MartIQApp extends StatefulWidget {
   const MartIQApp({super.key});
   @override State<MartIQApp> createState() => _MartIQAppState();
@@ -6635,7 +6654,7 @@ class _MartIQAppState extends State<MartIQApp> with WidgetsBindingObserver {
       darkTheme: martiqTheme(Brightness.dark),
       themeMode: mode,
       themeAnimationDuration: Duration.zero,
-      builder: (ctx, child) => Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox.shrink()),
+      builder: appLockShell,
       home: ValueListenableBuilder<String>(valueListenable: currencySymbol, builder: (_, __, ___) => AccountGate()));
   }
 }
@@ -7738,7 +7757,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور السيرفر رفضها', tint: warnInk),
-          _sideCard(Icons.lock_outline_rounded, 'رمز القفل', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const PinScreen(mode: PinMode.change))); }, subtitle: 'تغيير رمز قفل الحساب'),
+          _sideCard(Icons.lock_outline_rounded, 'رمز القفل', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => PinScreen(mode: PinLock.instance.hasPin ? PinMode.change : PinMode.create))); }, subtitle: 'تغيير رمز قفل الحساب'),
           _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة محتاجة محاولة تانية', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
