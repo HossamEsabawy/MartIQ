@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.3';
+const appVersion = '3.1.4';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -7431,7 +7431,7 @@ const Color kHomeActionColor = Color(0xFF2C4A64);
 const Color kChipSelected = Color(0xFF2C4A64);
 
 class HomePage extends StatefulWidget { final Future<void> Function()? onSignOut; const HomePage({super.key, this.onSignOut}); @override State<HomePage> createState() => _HomePageState(); }
-class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int tab = 0;
   String shopName = 'MartIQ';
   bool hasUnread = false;
@@ -7439,6 +7439,78 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _tabReady = false;
   bool _drawerOpen = false;
   bool _calcOpen = false;
+
+  // سحب بين التابات الخمسة: الصفحة بتتبع الصباع، وبعدين تستقر أو ترجع مكانها
+  double _dragDx = 0;
+  bool _dragBlocked = false;
+  double _animFrom = 0, _animTo = 0;
+  int? _pendingTab;
+  // الصفحة اللي بتدخل مع السحب نسخة للعرض بس: ليها سكرول كونترولر لوحدها،
+  // وإلا الاتنين بيعلقوا على نفس PrimaryScrollController وده بيكسر السكرول.
+  final ScrollController _peekScroll = ScrollController();
+  late final AnimationController _swipeAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220))
+    ..addListener(() {
+      if (!mounted) return;
+      final t = Curves.easeOut.transform(_swipeAnim.value);
+      setState(() => _dragDx = _animFrom + (_animTo - _animFrom) * t);
+    })
+    ..addStatusListener((st) {
+      if (st != AnimationStatus.completed || !mounted) return;
+      setState(() {
+        if (_pendingTab != null) { tab = _pendingTab!; _pendingTab = null; }
+        _dragDx = 0;
+      });
+    });
+
+  /// بداية السحب: الشريط الأوسط بس (مش الأطراف)، ومش جوه خانة كتابة، ومش والحاسبة مفتوحة.
+  /// مكان بداية اللمسة: بيتقاس على أول ما الصباع نزل، مش على لحظة ما السحب اتعرّف عليه.
+  bool _edgeBlocked = false;
+  void _swipeDown(DragDownDetails d) {
+    _edgeBlocked = false;
+    final w = MediaQuery.of(context).size.width;
+    final x = d.globalPosition.dx;
+    // الأطراف مش للتنقل: الشريط الأوسط بس
+    if (x < 24 || x > w - 24) { _edgeBlocked = true; return; }
+    final f = FocusManager.instance.primaryFocus;
+    if (f != null && f.context?.widget is EditableText) { _edgeBlocked = true; return; }
+    if (_calcOpen || _drawerOpen) _edgeBlocked = true;
+  }
+
+  void _swipeStart(DragStartDetails d) {
+    _dragBlocked = _edgeBlocked;
+    _dragDx = 0;
+    _pendingTab = null;
+    if (_dragBlocked) return;
+    _swipeAnim.stop();
+    setState(() {});
+  }
+
+  void _swipeUpdate(DragUpdateDetails d) {
+    if (_dragBlocked) return;
+    final w = MediaQuery.of(context).size.width;
+    final dx = (_dragDx + d.delta.dx).clamp(-w, w);
+    if (dx == _dragDx) return;
+    setState(() => _dragDx = dx);
+  }
+
+  void _swipeEnd(DragEndDetails d) {
+    if (_dragBlocked) { _dragBlocked = false; return; }
+    final w = MediaQuery.of(context).size.width;
+    final v = d.primaryVelocity ?? 0;
+    // حساسية عالية: ١٨٪ من العرض أو حركة سريعة قصيرة
+    final commit = _dragDx.abs() > w * .18 || v.abs() > 450;
+    if (!commit) { _settleTo(0, null); return; }
+    final dir = _dragDx < 0 ? 1 : -1; // سحب لليسار = التاب اللي بعده
+    final n = _pages.length;
+    _settleTo(dir * w, ((_safeTab + dir) % n + n) % n);
+  }
+
+  void _settleTo(double target, int? newTab) {
+    _animFrom = _dragDx;
+    _animTo = target;
+    _pendingTab = newTab;
+    _swipeAnim.forward(from: 0);
+  }
 
   bool get _admin => AccountStore.instance.adminVisible;
 
@@ -7489,6 +7561,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override void dispose() {
     _netTimer?.cancel();
+    _swipeAnim.dispose();
+    _peekScroll.dispose();
     LocalAlerts.instance.revision.removeListener(_refreshLocalUnread);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -7894,8 +7968,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   @override Widget build(BuildContext context) => PopScope(
-    canPop: !_calcOpen,
-    onPopInvokedWithResult: (didPop, _) { if (!didPop && _calcOpen) setState(() => _calcOpen = false); },
+    // الرجوع: الحاسبة الأول، وبعدها أي تاب مش الرئيسية بيرجع للرئيسية،
+    // ومن الرئيسية بيقفل التطبيق. الصفحات المفتوحة فوق بتتقفل لوحدها قبل كل ده.
+    canPop: !_calcOpen && _safeTab == 0,
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) return;
+      if (_calcOpen) { setState(() => _calcOpen = false); return; }
+      if (_safeTab != 0) { setState(() { tab = 0; _dragDx = 0; }); return; }
+    },
     child: Directionality(textDirection: TextDirection.rtl, child: Scaffold(
     drawerScrimColor: Colors.black.withValues(alpha: .22),
     onDrawerChanged: (open) { if (open != _drawerOpen) setState(() => _drawerOpen = open); },
@@ -7939,12 +8019,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (AccountStore.instance.isFrozen || AccountStore.instance.isDeleted) Container(width: double.infinity, padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10), color: dangerSoft, child: Row(children: [Icon(AccountStore.instance.isDeleted ? Icons.block : Icons.pause_circle_outline, color: danger, size: 18), SizedBox(width: 8), Expanded(child: Text(AccountStore.instance.isDeleted ? 'تم حذف هذا الحساب. لن تتمكن من إضافة أو تعديل أي شيء.' : 'تم إيقاف حسابك مؤقت. لن تتمكن من الإضافة أو التعديل حتى يعود الحساب.', style: TextStyle(color: navy, fontSize: 12.5, fontWeight: FontWeight.w700)))])),
       // مساحة تحت كل الصفحات بارتفاع زرار الحاسبة، فالزرار يقف في شريط فاضي
       // وميغطيش أي كارت أو صف أو شيبس (المخزون عنده شريط بحث بيتحسب لوحده)
-      Expanded(child: IndexedStack(index: _safeTab, children: _pages)),
+      // التابات بتتسحب بالصباع: الصفحة الحالية بتتحرك، واللي جنبها بتدخل معاها،
+      // والسحب اللي جوه جدول بيتزح على الجدول مش على الصفحة (الجدول بيكسب اللمسة).
+      Expanded(child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragDown: _swipeDown,
+        onHorizontalDragStart: _swipeStart,
+        onHorizontalDragUpdate: _swipeUpdate,
+        onHorizontalDragEnd: _swipeEnd,
+        child: ClipRect(child: LayoutBuilder(builder: (ctx, cons) {
+          final w = cons.maxWidth;
+          final n = _pages.length;
+          final peek = _dragDx == 0 ? null : ((_safeTab + (_dragDx < 0 ? 1 : -1)) % n + n) % n;
+          return Stack(children: [
+            Transform.translate(offset: Offset(_dragDx, 0), child: IndexedStack(index: _safeTab, children: _pages)),
+            if (peek != null)
+              Positioned.fill(child: Transform.translate(
+                offset: Offset(_dragDx + (_dragDx < 0 ? w : -w), 0),
+                child: PrimaryScrollController(
+                  controller: _peekScroll,
+                  child: KeyedSubtree(key: const ValueKey('swipe-peek'), child: _pages[peek]),
+                ),
+              )),
+          ]);
+        })),
+      )),
     ],
     ),
       Positioned.fill(child: CalcOverlay(open: _calcOpen, onClose: () => setState(() => _calcOpen = false))),
     ]),
-    bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: NavigationBar(selectedIndex: _safeTab, onDestinationSelected: (v) => setState(() => tab = v), destinations: _destinations)))));
+    bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: NavigationBar(selectedIndex: _safeTab, onDestinationSelected: (v) => setState(() { tab = v; _dragDx = 0; }), destinations: _destinations)))));
 }
 
 /// جدول أعرض من الشاشة: شريط تمرير ظاهر على طول عشان المستخدم يعرف إن فيه
