@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.9';
+const appVersion = '3.1.10';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
@@ -7715,15 +7715,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   final ValueNotifier<double> _drag = ValueNotifier<double>(0);
   bool _dragBlocked = false;
   Widget? _peekPage;
-  List<Widget>? _pagesCache;
-  bool? _pagesCacheAdmin;
-  List<Widget> get _builtPages {
-    if (_pagesCache == null || _pagesCacheAdmin != _admin) {
-      _pagesCache = _pages;
-      _pagesCacheAdmin = _admin;
-    }
-    return _pagesCache!;
-  }
+  // الصفحات بتتبني في كل مرة الصفحة الأم بتتبني، عشان أي تغيير في الوضع أو الثيم
+  // يوصلها في نفس الفريم. الحالة نفسها محفوظة عند كل صفحة بمفتاحها الثابت.
+  List<Widget> get _builtPages => _pages;
   double _animFrom = 0, _animTo = 0;
   int? _pendingTab;
   // الصفحة اللي بتدخل مع السحب نسخة للعرض بس: ليها سكرول كونترولر لوحدها،
@@ -7848,9 +7842,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
 
   Timer? _netTimer;
 
+  /// الثيم/الوضع اتغيّر: الصفحة الأم بتتبني تاني، فالصفحات بتاخد ألوان الوضع الجديد فورًا
+  /// من غير ما تستنى أي لمسة.
+  void _onThemeMode() { if (mounted) setState(() {}); }
+
   @override void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    appThemeMode.addListener(_onThemeMode);
     LocalAlerts.instance.revision.addListener(_refreshLocalUnread);
     _refreshLocalUnread();
     _loadName();
@@ -7861,6 +7860,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
 
   @override void dispose() {
     _netTimer?.cancel();
+    appThemeMode.removeListener(_onThemeMode);
     _swipeAnim.dispose();
     _drag.dispose();
     _peekScroll.dispose();
@@ -9395,6 +9395,10 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.10': [
+    'تم إصلاح تبديل الوضع الفاتح والغامق؛ فألوان الصفحات والقوائم تتغير فورًا.',
+    'تم إصلاح تحديث محتوى الصفحات عند التنقل بين التبويبات.',
+  ],
   '3.1.9': [
     'تم تقوية القفل؛ فالمحتوى الذي تحت شاشة القفل لا يستجيب للمس ولا يُقرأ بقارئ الشاشة.',
     'تم نقل بيانات رمز القفل إلى تخزين مشفر على الجهاز.',
