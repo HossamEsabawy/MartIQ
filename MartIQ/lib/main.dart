@@ -375,6 +375,33 @@ double saleRevenueOf(Map<String, Object?> s) {
   return price == null ? 0 : numOf(s['qty']) * numOf(price);
 }
 
+/// صافي اليوم: إيراد وربح مبيعات النهاردة، ناقص مرتجعات مبيعات النهاردة بس.
+/// مرتجعات المشتريات مستثناة (مالهاش علاقة بالإيراد والربح)، والمصروفات مش داخلة هنا.
+/// الربح ممكن يبقى سالب لو المرتجعات أكبر من ربح اليوم — بنسيبها بالسالب مش بنلزقها على صفر.
+({double revenue, double profit, double returnsAmount}) dayNetOf({
+  required List<Map<String, Object?>> sales,
+  required List<Map<String, Object?>> returns,
+  required Map<String, double> avgByCode,
+  required bool Function(Object?) isToday,
+  required double Function(Map<String, Object?>) revenueOf,
+}) {
+  var revenue = 0.0;
+  var profit = 0.0;
+  var returnsAmount = 0.0;
+  for (final r in sales) {
+    if (!isToday(r['created_at'])) continue;
+    revenue += revenueOf(r);
+    profit += saleProfitOf(r, avgByCode) ?? 0;
+  }
+  for (final r in returns) {
+    if ('${r['kind']}' != 'sale') continue;
+    if (!isToday(r['created_at'])) continue;
+    returnsAmount += numOf(r['amount']);
+    profit += numOf(r['profit_delta']);
+  }
+  return (revenue: revenue - returnsAmount, profit: profit, returnsAmount: returnsAmount);
+}
+
 /// الربح = الإيراد − (الكمية × متوسط التكلفة في المخزون).
 /// لو الصنف مش موجود بنرجع للتكلفة المحفوظة على البيعة، ولو الاتنين مش موجودين بيرجع null.
 double? saleProfitOf(Map<String, Object?> s, Map<String, double> avgByCode) {
@@ -699,7 +726,7 @@ class PinLock {
     hasPin = verifier.isNotEmpty || everSet;
   }
 
-  /// مسح كل مفاتيح القفل من المخزن المشفر (إطفاء القفل أو مسحه من السيرفر).
+  /// مسح كل مفاتيح القفل من المخزن المشفر (إيقاف القفل أو مسحه من السيرفر).
   Future<void> _wipeSecure() async {
     try {
       for (final k in _lockKeyNames) {
@@ -823,10 +850,10 @@ class PinLock {
     }
   }
 
-  /// إطفاء القفل: كلمة المرور الأول، وبعدين بيتشال من الحساب ومن الجهاز.
+  /// إيقاف القفل: كلمة المرور الأول، وبعدين بيتشال من الحساب ومن الجهاز.
   /// اسم الدالة والباراميتر هنا مؤقتين لحد ما عقد السيرفر يوصل.
   Future<String?> clearPin({required String password}) async {
-    if (!cloudReady) return 'تحتاج اتصال بالإنترنت لإطفاء رمز القفل';
+    if (!cloudReady) return 'تحتاج اتصال بالإنترنت لإيقاف رمز القفل';
     try {
       final res = await Supabase.instance.client.rpc('app_lock_clear', params: {'p_password': password}).timeout(const Duration(seconds: 15));
       final map = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
@@ -1347,7 +1374,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
     setState(() { busy = false; lockOn = PinLock.instance.hasPin; if (err != null) error = err; });
     AccountStore.instance.bumpRevision();
     if (err == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('تم إطفاء رمز القفل')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('تم إيقاف رمز القفل')));
     }
   }
 
@@ -1356,11 +1383,11 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       backgroundColor: card,
       titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
-      title: const Text('إطفاء رمز القفل'),
+      title: const Text('إيقاف رمز القفل'),
       content: TextField(controller: c, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'كلمة المرور')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('إطفاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('إيقاف')),
       ],
     ));
     final v = ok == true ? c.text : null;
@@ -1404,7 +1431,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
         elevation: 0, color: card, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: lineColor)),
         child: Padding(padding: const EdgeInsets.fromLTRB(14, 6, 14, 16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // سويتش تشغيل/إطفاء القفل. بيقفل الحساب نفسه، مش الجهاز ده بس.
+          // سويتش تشغيل/إيقاف القفل. بيقفل الحساب نفسه، مش الجهاز ده بس.
           Row(children: [
             Expanded(child: Text('استخدام رمز القفل', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: navy))),
             Switch(value: lockOn, onChanged: busy ? null : (v) => _toggle(v)),
@@ -4594,7 +4621,7 @@ Future<bool> confirmSignOutDialog(BuildContext context) async {
       content: const Text('هل أنت متأكد من أنك تريد تسجيل الخروج؟', style: TextStyle(fontSize: 13.5, height: 1.7)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('نعم')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('نعم')),
       ],
     ),
   );
@@ -4955,7 +4982,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
         final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6), 
           title: const Text('كلمة المرور الجديدة'),
           content: TextField(controller: np, obscureText: true, decoration: const InputDecoration(labelText: 'اكتب كلمة المرور الجديدة')),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('حفظ'))],
         ));
         if (ok == true) {
           final pw = np.text;
@@ -6526,7 +6553,15 @@ class _AdminPageState extends State<AdminPage> {
     decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(16), border: Border.all(color: line)),
     child: Column(children: [
       Row(children: [
-        Expanded(child: TextField(controller: search, onChanged: (_) => setState(() {}), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'بحث بالاسم أو المحل'))),
+        Expanded(child: TextField(
+          controller: search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search),
+            hintText: 'بحث بالاسم أو المحل',
+            suffixIcon: search.text.isEmpty ? null : IconButton(tooltip: 'مسح', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(search.clear)),
+          ),
+        )),
         const SizedBox(width: 8),
         InkWell(
           onTap: _openFilterSheet,
@@ -7484,6 +7519,8 @@ class HomeDashboard extends StatefulWidget {
 class _HomeDashboardState extends State<HomeDashboard> {
   List<Map<String, Object?>> products = [];
   List<Map<String, Object?>> sales = [];
+  // مرتجعات آخر يومين: بتتقرا من الداتابيز المحلية، فالحساب شغال أوفلاين وبيتحدّث بالمزامنة.
+  List<Map<String, Object?>> returns = [];
   bool loading = true;
 
   @override void initState() { super.initState(); dataRevision.addListener(_onData); refreshTick.addListener(_onData); _load(); }
@@ -7496,15 +7533,16 @@ class _HomeDashboardState extends State<HomeDashboard> {
   }
 
   Future<void> _load() async {
-    if (!_dbBelongsHere) { if (mounted) setState(() { products = []; sales = []; }); return; }
+    if (!_dbBelongsHere) { if (mounted) setState(() { products = []; sales = []; returns = []; }); return; }
     for (var attempt = 0; attempt < 6; attempt++) {
       if (!_dbBelongsHere) return;
       try {
         final p = await ShopDb.instance.products();
         final r = await ShopDb.instance.sales(days: 30);
+        final ret = await ShopDb.instance.returnsSince(2);
         final log = await ShopDb.instance.salesLog(limit: 10);
         if (!_dbBelongsHere) return;
-        if (mounted) setState(() { products = p; sales = r; sales = r; _recent = log; loading = false; });
+        if (mounted) setState(() { products = p; sales = r; returns = ret; _recent = log; loading = false; });
         return;
       } catch (_) { await Future.delayed(const Duration(milliseconds: 350)); }
     }
@@ -7523,8 +7561,10 @@ class _HomeDashboardState extends State<HomeDashboard> {
       return d != null && d.year == today.year && d.month == today.month && d.day == today.day;
     }
     final todaySales = sales.where((r) => isToday(r['created_at'])).toList();
-    final revenue = todaySales.fold<double>(0, (v, r) => v + _revenue(r));
-    final profit = todaySales.fold<double>(0, (v, r) => v + (saleProfitOf(r, avg) ?? 0));
+    final net = dayNetOf(sales: sales, returns: returns, avgByCode: avg, isToday: isToday, revenueOf: _revenue);
+    final revenue = net.revenue;
+    final profit = net.profit;
+    final returnsAmount = net.returnsAmount;
     // أكتر منتج اتباع وأكتر منتج ربح — من مبيعات النهاردة بس
     final soldQty = <String, double>{};
     final prodProfit = <String, double>{};
@@ -7541,7 +7581,8 @@ class _HomeDashboardState extends State<HomeDashboard> {
       Row(children: [
         Expanded(child: _kpi('إيراد اليوم', '${money.format(revenue)} $curSym', Icons.payments_outlined, sage)),
         const SizedBox(width: 8),
-        Expanded(child: _kpi('ربح البيع اليوم', '${money.format(profit)} $curSym', Icons.trending_up, const Color(0xFF547C91))),
+        Expanded(child: _kpi('ربح البيع اليوم', '${money.format(profit)} $curSym', Icons.trending_up, const Color(0xFF547C91),
+            sub: returnsAmount == 0 ? null : 'منها مرتجعات: −${money.format(returnsAmount)}')),
         const SizedBox(width: 8),
         Expanded(child: _kpi('عدد الأصناف', money.format(products.length.toDouble()), Icons.inventory_2_outlined, navy)),
       ]),
@@ -7634,7 +7675,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
     Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: muted)),
   ]);
 
-  Widget _kpi(String label, String value, IconData icon, Color accent) => Container(
+  Widget _kpi(String label, String value, IconData icon, Color accent, {String? sub}) => Container(
     padding: const EdgeInsets.fromLTRB(10, 10, 10, 11),
     decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(16), border: Border.all(color: lineColor)),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -7643,6 +7684,12 @@ class _HomeDashboardState extends State<HomeDashboard> {
       Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: navy)),
       const SizedBox(height: 2),
       Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: muted, fontWeight: FontWeight.w600)),
+      if (sub != null) ...[
+        const SizedBox(height: 2),
+        // السطر بيتصغّر لوحده بدل ما يتقطع في الكروت الضيقة
+        Align(alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight,
+          child: Text(sub, maxLines: 1, softWrap: false, style: TextStyle(fontSize: 9.5, color: muted, fontWeight: FontWeight.w600)))),
+      ],
     ]),
   );
 
@@ -7698,6 +7745,8 @@ const String kCalculatorIconAsset = 'assets/calc_fab.png';
 
 /// لون التلات أزرار في الرئيسية: سادة، بدون تدرج، في الفاتح والمظلم.
 const Color kHomeActionColor = Color(0xFF2C4A64);
+/// زرار التأكيد في أي نافذة منبثقة (نعم/تأكيد/موافق/حفظ). أزرار الحذف والخطر ليها لونها.
+const Color kConfirmFill = Color(0xFF2C4A64);
 // قاعدة الشرائح/التابات: غير المحدد بدون إطار، والمحدد لون واحد #2C4A64
 const Color kChipSelected = Color(0xFF2C4A64);
 
@@ -8050,7 +8099,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
 
   Future<void> _editShop() async {
     final c = TextEditingController(text: shopName == 'MartIQ' ? '' : shopName);
-    final value = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6), title: const Text('اسم المحل'), content: TextField(controller: c, decoration: const InputDecoration(hintText: 'اكتب اسم المحل')), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('حفظ'))]));
+    final value = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6), title: const Text('اسم المحل'), content: TextField(controller: c, decoration: const InputDecoration(hintText: 'اكتب اسم المحل')), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('حفظ'))]));
     if (value != null && value.isNotEmpty) { await AccountStore.instance.updateShopName(value); final prefs = await SharedPreferences.getInstance(); await prefs.setString(accountScopedKey('shop_name'), value); if (mounted) setState(() => shopName = value); }
   }
   Future<void> _backup() async {
@@ -8063,7 +8112,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       content: const Text('هذا الملف غير محمي بكلمة مرور، وأي شخص يصل إليه يمكنه قراءة كل بيانات المحل. احفظه في مكان آمن، وامسحه بعد الانتهاء منه.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('اعمل النسخة')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('اعمل النسخة')),
       ],
     ));
     if (ok != true) return;
@@ -8084,7 +8133,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     }
   }
   Future<void> _restore() async {
-    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6), title: const Text('استعادة نسخة احتياطية'), content: const Text('تنبيه: استعادة النسخة ستستبدل بيانات التطبيق الحالية بالبيانات الموجودة في الملف.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('متابعة'))]));
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6), title: const Text('استعادة نسخة احتياطية'), content: const Text('تنبيه: استعادة النسخة ستستبدل بيانات التطبيق الحالية بالبيانات الموجودة في الملف.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('متابعة'))]));
     if (confirm != true) return;
     try {
       final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json'], withData: true);
@@ -8851,7 +8900,7 @@ class _ManagementPageState extends State<ManagementPage> {
       content: Text('هل أنت متأكد من سداد $what؟', style: TextStyle(height: 1.5)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('لا')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: sage), child: Text('نعم')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: Text('نعم')),
       ],
     ));
     if (ok != true) return;
@@ -9395,6 +9444,13 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.11': [
+    'تم إصلاح اسم «إيقاف رمز القفل» في كل الشاشات.',
+    'صافي اليوم في الرئيسية أصبح بعد خصم مرتجعات المبيعات.',
+    'تمت إضافة علامة مسح داخل خانة البحث.',
+    'أزرار التأكيد في النوافذ أصبحت أوضح.',
+    'تم إصلاح ظهور زر «إنهاء الجلسات الأخرى».',
+  ],
   '3.1.10': [
     'تم إصلاح تبديل الوضع الفاتح والغامق؛ فألوان الصفحات والقوائم تتغير فورًا.',
     'تم إصلاح تحديث محتوى الصفحات عند التنقل بين التبويبات.',
@@ -10567,7 +10623,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         : 'سيتم تسجيل الخروج من كل الأجهزة المسجلة على الحساب، بما فيها هذا الجهاز.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('نفذ')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('نفذ')),
       ],
     ));
     if (ok != true) return;
@@ -10588,24 +10644,6 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       if (mounted) setState(() => busySessions = false);
     }
   }
-
-  Widget _sessionsSection() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _head('الجلسات', Icons.devices_outlined),
-      const SizedBox(height: 10),
-      OutlinedButton.icon(
-        onPressed: busySessions ? null : () => _endSessions(keepThis: true),
-        icon: const Icon(Icons.phonelink_erase, size: 18),
-        label: const Text('إنهاء الجلسات الأخرى', style: TextStyle(fontWeight: FontWeight.w700)),
-        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
-      ),
-      const SizedBox(height: 8),
-      OutlinedButton.icon(
-        onPressed: busySessions ? null : () => _endSessions(keepThis: false),
-        icon: Icon(Icons.logout, size: 18, color: danger),
-        label: Text('تسجيل الخروج من كل الأجهزة', style: TextStyle(fontWeight: FontWeight.w700, color: danger)),
-        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46), side: BorderSide(color: danger.withValues(alpha: .5))),
-      ),
-  ]);
 
   @override void dispose() {
     shop.dispose(); pass.dispose(); pass2.dispose(); super.dispose();
@@ -10901,7 +10939,8 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             onPressed: busySessions ? null : () => _endSessions(keepThis: true),
             icon: const Icon(Icons.phonelink_erase, size: 18),
             label: const Text('إنهاء الجلسات الأخرى', style: TextStyle(fontWeight: FontWeight.w700)),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+            // اللون صريح: الافتراضي بياخد primary، وفي الوضع الغامق بيطلع كحلي على غامق مش باين
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46), foregroundColor: navy, side: BorderSide(color: navy.withValues(alpha: .45))),
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
@@ -11028,7 +11067,7 @@ class _StockPageState extends State<StockPage> {
         const SizedBox(height: 8),
         TextField(controller: pr, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'سعر البيع')),
       ])),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('حفظ'))],
     ));
     if (ok != true) return;
     try {
@@ -11650,7 +11689,7 @@ class _InventoryPageState extends State<InventoryPage> {
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('حفظ')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: Text('حفظ')),
       ],
     ));
     if (ok != true) { nameC.dispose(); qtyC.dispose(); costC.dispose(); priceC.dispose(); return; }
