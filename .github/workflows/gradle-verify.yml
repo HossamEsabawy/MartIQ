@@ -1,0 +1,52 @@
+name: Gradle strict verify rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Extract project
+        run: unzip -o MartIQ_source.zip -d .
+
+      - name: Setup Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        run: |
+          git clone --depth 1 --branch stable https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" --version
+
+      - name: Generate Android files
+        working-directory: MartIQ
+        run: flutter create . --platforms=android --org com.martiq.app
+
+      - name: Pin AGP and Kotlin, enable strict verification
+        working-directory: MartIQ
+        run: |
+          sed -i 's|id("com.android.application") version "[^"]*"|id("com.android.application") version "9.3.1"|' android/settings.gradle.kts
+          sed -i 's|id("org.jetbrains.kotlin.android") version "[^"]*"|id("org.jetbrains.kotlin.android") version "2.4.20"|' android/settings.gradle.kts
+          mkdir -p android/gradle
+          cp tool/gradle/verification-metadata.xml android/gradle/verification-metadata.xml
+          echo 'org.gradle.dependency.verification=strict' >> android/gradle.properties
+          grep -n 'com.android.application\|kotlin.android' android/settings.gradle.kts
+          grep -c '<component' android/gradle/verification-metadata.xml
+
+      - name: Install dependencies
+        working-directory: MartIQ
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build APK under strict verification
+        working-directory: MartIQ
+        run: flutter build apk --release --target-platform android-arm64
