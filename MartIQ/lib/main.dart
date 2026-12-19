@@ -6674,7 +6674,10 @@ Widget appLockShell(BuildContext ctx, Widget? child) => Directionality(
     valueListenable: AccountStore.instance.revision,
     builder: (_, __, ___) {
       final pin = PinLock.instance;
-      final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked;
+      // صفحة كود الدعوة هي الاستثناء الوحيد: لما الدعوة تكون موقوفة بتظهر قبل القفل،
+      // وبعد ما يتكتب كود جديد صحيح القفل بيظهر. مفيش أي صفحة تانية فوق القفل.
+      final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
+      final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
       return Stack(children: [
         child ?? const SizedBox.shrink(),
         if (showLock) const Positioned.fill(child: PinScreen()),
