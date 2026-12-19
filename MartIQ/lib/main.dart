@@ -7501,12 +7501,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     final commit = _dragDx.abs() > w * .18 || flick;
     if (!commit) { _settleTo(0, null); return; }
     // الاتجاه من الإشارة الأقوى: الخطفة السريعة بتحسم بالسرعة، مش بآخر مسافة صغيرة.
-    // والسحب لليسار = التاب اللي بعده (الرئيسية ← المخزون).
-    final leftward = flick ? v < 0 : _dragDx < 0;
-    final step = leftward ? 1 : -1;
+    // التطبيق RTL: التاب اللي بعده في الترتيب قاعد على الشمال، فالسحب لليمين هو اللي بيجيبه.
+    // يعني: سحب لليمين = التاب اللي بعده، وسحب لليسار = اللي قبله.
+    final rightward = flick ? v > 0 : _dragDx > 0;
+    final step = rightward ? 1 : -1;
     final n = _pages.length;
     // الصفحة بتكمل في نفس اتجاه الصباع، مش ترجع بالعكس
-    _settleTo(leftward ? -w : w, ((_safeTab + step) % n + n) % n);
+    _settleTo(rightward ? w : -w, ((_safeTab + step) % n + n) % n);
   }
 
   void _settleTo(double target, int? newTab) {
