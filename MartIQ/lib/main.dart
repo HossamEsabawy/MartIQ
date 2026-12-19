@@ -16,6 +16,7 @@ import 'package:crypto/crypto.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:workmanager/workmanager.dart';
 
 /// لوحة ألوان واحدة للتطبيق، نسخة فاتحة ونسخة داكنة.
 /// الوضع الداكن مبني على طبقات: قاعدة أغمق، وبطاقات أفتح منها درجة، وحقول ونوافذ أفتح درجة كمان.
@@ -344,9 +345,9 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.14';
+const appVersion = '3.1.15';
 const int appBuildNumber = 77;
-const String appBuildDate = '2026-12-20';
+const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
 const commonPasswords = <String>{
   '12345678','123456789','1234567890','password','password1','qwerty123','11111111',
@@ -440,6 +441,9 @@ class SecureSessionStorage extends LocalStorage {
 const supabaseAnonKey = 'sb_publishable_e5uiMI-cpCjIQN6mHaSjQQ_uIj1B9UQ';
 
 // true لما Supabase يشتغل. لو النت وقع أو التهيئة فشلت، التطبيق بيكمل محلي بالكامل.
+/// للتستات بس: بتخلي بوابة الدعوة ما تمنعش الكتابة في اختبارات الشاشات.
+bool inviteGateBypassForTests = false;
+
 bool cloudReady = false;
 bool _supabaseInited = false;
 
@@ -607,7 +611,21 @@ class PinLock {
   int iters = iterations;
   int version = 0;
   int fails = 0;
-  DateTime? blockedUntil;
+  /// نهاية الانتظار بوقت مونوتونيك (مللي ثانية) — مش تاريخ حائط.
+  int blockUntilMs = 0;
+  /// أكبر وقت (مللي) شفناه على الجهاز: ساعة الجهاز أو آخر قيمة مخزّنة، أيهم أكبر.
+  int lockSeenMs = 0;
+
+  int get lockTrustedMs {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return now > lockSeenMs ? now : lockSeenMs;
+  }
+
+  /// بيتنادى مع أي حفظ: بيخزّن أكبر وقت شفناه (حماية من رجوع الساعة).
+  void _touchLockSeen() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now > lockSeenMs) lockSeenMs = now;
+  }
   DateTime? backgroundAt;
 
   /// علامة مشفرة إن الرمز اتحط قبل كده. بتفضل موجودة حتى لو النسخة نفسها مش موجودة،
@@ -638,19 +656,30 @@ class PinLock {
     try {
       final all = await lockStore.readAll();
       v = all[accountScopedKey('pin_verifier')] ?? '';
+      String seenRaw = '';
       s = all[accountScopedKey('pin_salt')] ?? '';
       i = int.tryParse(all[accountScopedKey('pin_iters')] ?? '') ?? iterations;
       ver = int.tryParse(all[accountScopedKey('pin_version')] ?? '') ?? 0;
       f = int.tryParse(all[accountScopedKey('pin_fails')] ?? '') ?? 0;
       b = all[accountScopedKey('pin_blocked_until')] ?? '';
+      seenRaw = all[accountScopedKey('pin_lock_seen')] ?? '';
       ever = all[accountScopedKey('pin_ever_set')] == '1';
     } catch (e) {
       logIt('MartIQ lock read: $e');
+    }
+    if (v.isEmpty && !ever) {
+      // ملف التخزين المشفّر اتمسح؟ علامة عادية (مش في المشفر) بتفضل من مكانها،
+      // فالتطبيق يطلب الرمز/الاستعادة بدل ما يفتح على طول.
+      try {
+        final p0 = await SharedPreferences.getInstance();
+        if (p0.getString(accountScopedKey('pin_was_set')) == '1') ever = true;
+      } catch (_) {}
     }
     if (v.isEmpty) {
       // ترقية من نسخة قديمة: القفل كان في التفضيلات العادية. بيتنقل للمشفر ويتشال من هناك.
       try {
         final p = await SharedPreferences.getInstance();
+        String seenRaw = '';
         final old = p.getString(accountScopedKey('pin_verifier')) ?? '';
         if (old.isNotEmpty) {
           v = old;
@@ -659,6 +688,7 @@ class PinLock {
           ver = p.getInt(accountScopedKey('pin_version')) ?? 0;
           f = p.getInt(accountScopedKey('pin_fails')) ?? 0;
           b = p.getString(accountScopedKey('pin_blocked_until')) ?? '';
+          seenRaw = p.getString(accountScopedKey('pin_lock_seen')) ?? '';
           ever = true;
         }
         if (v.isNotEmpty) {
@@ -667,7 +697,8 @@ class PinLock {
           iters = i;
           version = ver;
           fails = f;
-          blockedUntil = b.isEmpty ? null : DateTime.tryParse(b);
+          blockUntilMs = b.isEmpty ? 0 : (int.tryParse(b) ?? 0);
+          lockSeenMs = int.tryParse(seenRaw) ?? lockSeenMs;
           everSet = true;
           final moved = await _writeSecure();
           // بنشيل النسخة القديمة بس بعد ما المشفرة تتكتب فعلاً، وإلا القفل بيضيع
@@ -686,7 +717,7 @@ class PinLock {
     iters = i;
     version = ver;
     fails = f;
-    blockedUntil = (b.isEmpty) ? null : DateTime.tryParse(b);
+    blockUntilMs = (b.isEmpty) ? 0 : (int.tryParse(b) ?? 0);
     everSet = ever || v.isNotEmpty;
     needsServerConfirm = everSet && verifier.isEmpty;
     hasPin = verifier.isNotEmpty || everSet;
@@ -702,12 +733,20 @@ class PinLock {
       await lockStore.write(accountScopedKey('pin_iters'), '$iters');
       await lockStore.write(accountScopedKey('pin_version'), '$version');
       await lockStore.write(accountScopedKey('pin_fails'), '$fails');
-      if (blockedUntil == null) {
+      _touchLockSeen();
+      if (blockUntilMs <= 0) {
         await lockStore.delete(accountScopedKey('pin_blocked_until'));
       } else {
-        await lockStore.write(accountScopedKey('pin_blocked_until'), blockedUntil!.toIso8601String());
+        await lockStore.write(accountScopedKey('pin_blocked_until'), '$blockUntilMs');
+        await lockStore.write(accountScopedKey('pin_lock_seen'), '$lockSeenMs');
       }
       if (verifier.isNotEmpty) everSet = true;
+      // علامة عادية (مش مشفرة) عشان مسح ملف التخزين المشفّر مايفتحش التطبيق
+      try {
+        final pp = await SharedPreferences.getInstance();
+        if (everSet) { await pp.setString(accountScopedKey('pin_was_set'), '1'); }
+        else { await pp.remove(accountScopedKey('pin_was_set')); }
+      } catch (_) {}
       if (everSet) {
         await lockStore.write(accountScopedKey('pin_ever_set'), '1');
       } else {
@@ -748,9 +787,8 @@ class PinLock {
   }
 
   int get waitLeftSec {
-    final b = blockedUntil;
-    if (b == null) return 0;
-    final left = b.difference(DateTime.now()).inSeconds;
+    if (blockUntilMs <= 0) return 0;
+    final left = ((blockUntilMs - lockTrustedMs) / 1000).ceil();
     return left > 0 ? left : 0;
   }
 
@@ -763,14 +801,14 @@ class PinLock {
     final derived = await compute(derivePinHash, {'pin': pin, 'salt': salt, 'iterations': iters});
     if (derived == verifier) {
       fails = 0;
-      blockedUntil = null;
+      blockUntilMs = 0;
       unlocked = true;
       await _saveLocal();
       return true;
     }
     fails++;
     final w = _waitSeconds();
-    blockedUntil = w > 0 ? DateTime.now().add(Duration(seconds: w)) : null;
+    blockUntilMs = w > 0 ? lockTrustedMs + w * 1000 : 0;
     await _saveLocal();
     return false;
   }
@@ -804,7 +842,7 @@ class PinLock {
         // اتغير من جهاز تاني: بنقفل على طول ومهما كان مفتوح، وبنقول للمستخدم يكتب الجديد
         unlocked = false;
         fails = 0;
-        blockedUntil = null;
+        blockUntilMs = 0;
         lockNotice = kPinChangedNotice;
       }
       await _saveLocal();
@@ -834,7 +872,7 @@ class PinLock {
       }
       verifier = derived; salt = newSalt; iters = iterations;
       version = (map['version'] is num) ? (map['version'] as num).toInt() : version + 1;
-      hasPin = true; fails = 0; blockedUntil = null; unlocked = true;
+      hasPin = true; fails = 0; blockUntilMs = 0; unlocked = true;
       everSet = true;
       needsServerConfirm = false;
       lockNotice = '';
@@ -875,13 +913,18 @@ class PinLock {
 
   /// قفل اختياري: بيتشال من الجهاز ومن الحساب لما المستخدم يطفيه.
   Future<void> clearLocal() async {
+    // القفل اتشال: العلامة العادية بتتشال كمان عشان مايتطلبش رمز تاني
+    try {
+      final pp = await SharedPreferences.getInstance();
+      await pp.remove(accountScopedKey('pin_was_set'));
+    } catch (_) {}
     verifier = '';
     salt = '';
     version = 0;
     hasPin = false;
     unlocked = true;
     fails = 0;
-    blockedUntil = null;
+    blockUntilMs = 0;
     everSet = false;
     needsServerConfirm = false;
     lockNotice = '';
@@ -898,7 +941,7 @@ class PinLock {
     hasPin = false;
     unlocked = true;
     fails = 0;
-    blockedUntil = null;
+    blockUntilMs = 0;
     backgroundAt = null;
     everSet = false;
     needsServerConfirm = false;
@@ -1873,12 +1916,76 @@ String newUuid() {
 /// لحظة فتح التطبيق — شاشة الشعار بتتحسب منها.
 DateTime appLaunchAt = DateTime.now();
 
+/// أوقات المزامنة الخلفية الثابتة (كل ٦ ساعات على الساعة، بالتوقيت المحلي للجهاز).
+const List<int> kBackgroundSyncHours = [0, 6, 12, 18];
+const String kBackgroundSyncTask = 'martiq-sync';
+
+/// المدة لحد أقرب وقت مزامنة جاي (١٢ص / ٦ص / ١٢م / ٦م).
+Duration untilNextBackgroundSync(DateTime now) {
+  for (final h in kBackgroundSyncHours) {
+    final at = DateTime(now.year, now.month, now.day, h);
+    if (at.isAfter(now)) return at.difference(now);
+  }
+  return DateTime(now.year, now.month, now.day + 1, kBackgroundSyncHours.first).difference(now);
+}
+
+/// يشتغل في الخلفية: يرفع المعلّق بس. مفيش إشعار ومفيش أي سحب زيادة من السيرفر.
+@pragma('vm:entry-point')
+void backgroundSyncDispatcher() {
+  Workmanager().executeTask((task, inputData) async {
+    try {
+      WidgetsFlutterBinding.ensureInitialized();
+      final online = await ensureCloud(sync: false);
+      if (online) {
+        await AccountStore.instance.loadLocal();
+        await AccountStore.instance.loadInviteState();
+        // الصلاحية خلصت أو الحساب موقوف: مفيش أي رفع
+        if (!AccountStore.instance.inviteBlocked && !AccountStore.instance.isFrozen) {
+          await ShopDb.instance.ensureFor(AccountStore.instance.sessionKey);
+          await SyncService.syncNow();
+        }
+      }
+    } catch (e) {
+      logIt('MartIQ background sync: $e');
+    }
+    // نجدول اللي بعده على أقرب وقت ثابت
+    await scheduleBackgroundSync();
+    return true;
+  });
+}
+
+/// جدولة المزامنة الجاية على أقرب وقت ثابت (OneTime + إعادة جدولة، مش periodic).
+Future<void> scheduleBackgroundSync() async {
+  try {
+    await Workmanager().registerOneOffTask(
+      kBackgroundSyncTask,
+      'martiqSync',
+      initialDelay: untilNextBackgroundSync(DateTime.now()),
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingWorkPolicy.replace,
+    );
+  } catch (e) {
+    logIt('MartIQ background schedule: $e');
+  }
+}
+
+Future<void> initBackgroundSync() async {
+  try {
+    await Workmanager().initialize(backgroundSyncDispatcher);
+    await scheduleBackgroundSync();
+  } catch (e) {
+    logIt('MartIQ background init: $e');
+  }
+}
+
 Future<void> main() async {
   appLaunchAt = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
   // أي خطأ في الرسم بيظهر كشاشة مفهومة بدل شاشة رمادية فاضية
   ErrorWidget.builder = (details) => buildFallbackScreen('حدثت مشكلة في العرض', details.exceptionAsString());
   runApp(MartIQBootstrap());
+  // مزامنة الخلفية كل ٦ ساعات على الساعة (١٢/٦/١٢/٦) — مفيش إشعار
+  initBackgroundSync();
 }
 
 /// لوج بيتكتم في نسخة الإصدار.
@@ -2071,7 +2178,132 @@ Future<void> ensureReturnsTable(Database d) async {
 const int kOrderMin = 10000;
 const int kOrderMax = 99999;
 
-String formatOrderNo(int n) => 'OR-${n.toString().padLeft(5, '0')}';
+/// «عمليات لم تتزامن»: كل صف اترفض في المزامنة، ظاهر للمستخدم مع إعادة محاولة.
+class UnsyncedPage extends StatefulWidget {
+  /// مصدر الصفوف — بيتغير في التستات بس.
+  final Future<List<Map<String, Object?>>> Function()? loadRows;
+  const UnsyncedPage({super.key, this.loadRows});
+  @override State<UnsyncedPage> createState() => _UnsyncedPageState();
+}
+
+class _UnsyncedPageState extends State<UnsyncedPage> {
+  bool loading = true;
+  List<Map<String, Object?>> rows = const [];
+
+  @override void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    final r = await (widget.loadRows ?? ShopDb.instance.quarantinedRows)();
+    if (!mounted) return;
+    setState(() { rows = r; loading = false; });
+  }
+
+  String _label(String table) {
+    switch (table) {
+      case 'sales': return 'بيعة';
+      case 'returns': return 'مرتجع';
+      case 'stock_moves': return 'حركة مخزون';
+      case 'expenses': return 'مصروف';
+      case 'customers': return 'عميل';
+      case 'suppliers': return 'مورد';
+      case 'products': return 'صنف';
+      default: return 'عملية';
+    }
+  }
+
+  Future<void> _retry(Map<String, Object?> r) async {
+    await ShopDb.instance.retryQuarantined('${r['sync_id']}');
+    SyncService.syncNow();
+    await _load();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('هنحاول ترفعها تاني')));
+  }
+
+  Future<void> _drop(Map<String, Object?> r) async {
+    await ShopDb.instance.dropQuarantined('${r['sync_id']}');
+    await _load();
+  }
+
+  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+    appBar: AppBar(title: const Text('عمليات لم تتزامن')),
+    body: loading ? const Center(child: CircularProgressIndicator()) : (rows.isEmpty
+      ? Center(child: Text('مفيش عمليات معلقة', style: TextStyle(color: muted, fontSize: 14)))
+      : ListView.separated(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
+          itemCount: rows.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (c, i) {
+            final r = rows[i];
+            final code = '${r['code'] ?? ''}'.trim();
+            final qty = numOf(r['qty']);
+            final msg = '${r['server_message'] ?? ''}'.trim();
+            return Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(Icons.error_outline, size: 18, color: danger),
+                const SizedBox(width: 6),
+                Expanded(child: Text('${_label('${r['table_name']}')} · $code', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 13.5))),
+              ]),
+              if (qty != 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('الكمية ${money.format(qty)}', style: TextStyle(color: muted, fontSize: 12))),
+              if (msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(msg, style: TextStyle(color: muted, fontSize: 11.5))),
+              const SizedBox(height: 8),
+              Row(children: [
+                TextButton(onPressed: () => _retry(r), child: const Text('إعادة المحاولة')),
+                const Spacer(),
+                TextButton(onPressed: () => _drop(r), style: TextButton.styleFrom(foregroundColor: danger), child: const Text('حذف')),
+              ]),
+            ])));
+          },
+        )),
+  ));
+}
+
+/// كود الجهاز: حرف لاتين كبير + حرف أو رقم (AB أو A1) بيتحطوا قبل رقم الأوردر الجديد.
+/// الأوردرات القديمة (OR-10001) بتفضل بأرقامها زي ما هي.
+const String kDeviceTagKey = 'device_tag';
+const String kDeviceIdKey = 'device_id';
+
+bool isValidDeviceTag(String t) => RegExp(r'^[A-Z][A-Z0-9]$').hasMatch(t);
+
+String _randomDeviceTag() {
+  // من غير I و O عشان ما يتلخبطوش مع 1 و 0
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  final r = Random.secure();
+  return '${letters[r.nextInt(letters.length)]}${letters[r.nextInt(letters.length)]}';
+}
+
+/// معرّف ثابت للجهاز، بيتولّد مرة واحدة وبيفضل مع التحديثات.
+Future<String> deviceId() async {
+  final prefs = await SharedPreferences.getInstance();
+  final saved = (prefs.getString(kDeviceIdKey) ?? '').trim();
+  if (saved.isNotEmpty) return saved;
+  final id = newUuid();
+  await prefs.setString(kDeviceIdKey, id);
+  return id;
+}
+
+/// كود الجهاز الحالي. بيتولّد تلقائيًا أول مرة، والمستخدم يقدر يغيّره من الإعدادات.
+Future<String> deviceTag() async {
+  final prefs = await SharedPreferences.getInstance();
+  final saved = (prefs.getString(kDeviceTagKey) ?? '').trim().toUpperCase();
+  if (isValidDeviceTag(saved)) return saved;
+  final tag = _randomDeviceTag();
+  await prefs.setString(kDeviceTagKey, tag);
+  return tag;
+}
+
+Future<void> saveDeviceTag(String tag) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString(kDeviceTagKey, tag.trim().toUpperCase());
+}
+
+/// كود جديد عند التعارض مع جهاز تاني.
+Future<String> newDeviceTag() async {
+  final tag = _randomDeviceTag();
+  await saveDeviceTag(tag);
+  return tag;
+}
+
+String formatOrderNo(int n, [String? tag]) =>
+    '${tag == null || tag.isEmpty ? '' : '$tag-'}${n.toString().padLeft(5, '0')}';
 
 Future<Set<String>> _usedOrderNos(DatabaseExecutor db) async {
   final rows = await db.query('sales', columns: ['order_no'], where: "order_no IS NOT NULL AND order_no <> ''");
@@ -2088,10 +2320,10 @@ Future<void> _saveSeq5(DatabaseExecutor db, int n) =>
     db.insert('meta', {'key': 'order_seq5', 'value': '$n'}, conflictAlgorithm: ConflictAlgorithm.replace);
 
 /// أول رقم فاضي من n، ولو العدد خلص بيلف من الأول.
-int _nextFreeOrderNo(int n, Set<String> used) {
+int _nextFreeOrderNo(int n, Set<String> used, [String? tag]) {
   var v = (n < kOrderMin || n > kOrderMax) ? kOrderMin : n;
   var guard = 0;
-  while (used.contains(formatOrderNo(v)) && guard <= (kOrderMax - kOrderMin)) {
+  while (used.contains(formatOrderNo(v, tag)) && guard <= (kOrderMax - kOrderMin)) {
     v += 1;
     if (v > kOrderMax) v = kOrderMin;
     guard += 1;
@@ -2101,9 +2333,10 @@ int _nextFreeOrderNo(int n, Set<String> used) {
 
 Future<String> allocateOrderNo(DatabaseExecutor db) async {
   final used = await _usedOrderNos(db);
-  final n = _nextFreeOrderNo((await _seq5(db)) + 1, used);
+  final tag = await deviceTag();
+  final n = _nextFreeOrderNo((await _seq5(db)) + 1, used, tag);
   await _saveSeq5(db, n);
-  return formatOrderNo(n);
+  return formatOrderNo(n, tag);
 }
 
 /// بيكمل رقم الأوردر لأي صف ناقص (صفوف قديمة، أو جاية من السحابة أو نسخة قديمة).
@@ -2113,10 +2346,11 @@ Future<void> ensureOrderNumbers(DatabaseExecutor d) async {
     final missing = await d.query('sales', columns: ['id'], where: "order_no IS NULL OR order_no = ''", orderBy: 'created_at ASC, id ASC');
     if (missing.isEmpty) return;
     final used = await _usedOrderNos(d);
+    final tag = await deviceTag();
     var n = await _seq5(d);
     for (final row in missing) {
-      n = _nextFreeOrderNo(n + 1, used);
-      final no = formatOrderNo(n);
+      n = _nextFreeOrderNo(n + 1, used, tag);
+      final no = formatOrderNo(n, tag);
       used.add(no);
       await d.update('sales', {'order_no': no}, where: 'id = ?', whereArgs: [row['id']]);
     }
@@ -2372,7 +2606,7 @@ class ShopDb {
       throw Exception('الحساب موقوف. يمكنك عرض بياناتك، لكن لا يمكنك التعديل حتى يرفع الإيقاف.');
     }
     // الصلاحية منتهية: مفيش أي كتابة على الجهاز لحد ما يتفعّل كود جديد
-    if (AccountStore.instance.inviteBlocked) {
+    if (AccountStore.instance.inviteBlocked && !inviteGateBypassForTests) {
       throw Exception('انتهت صلاحية الكود. اكتب كود دعوة جديد للمتابعة — بياناتك على الجهاز كما هي.');
     }
   }
@@ -2713,6 +2947,12 @@ class ShopDb {
     await db.delete('sync_rejects', where: 'sync_id = ?', whereArgs: [syncId]);
     final n = await db.update(t, {'dirty': 1}, where: 'sync_id = ?', whereArgs: [syncId]);
     return n;
+  }
+
+  /// حذف صف محجوز من القائمة نهائيًا (المستخدم قرر يستغنى عنه).
+  Future<void> dropQuarantined(String syncId) async {
+    _ensureWritable();
+    await db.delete('sync_rejects', where: 'sync_id = ?', whereArgs: [syncId]);
   }
 
   /// كل الصفوف المحجوزة — للعرض أو لإعادة المحاولة.
@@ -3675,6 +3915,12 @@ class AccountStore {
         inviteExpiresAt = inviteBase!.add(const Duration(days: inviteWindowDays));
       }
       if (inviteExpiresAt != null) inviteValidUntil = inviteExpiresAt;
+      // fail-closed: حساب داخل ومفيش أي تاريخ انتهاء معروف على الجهاز (تثبيت جديد،
+      // بيانات التطبيق اتمسحت، أو ملف التخزين المشفّر اتمسح) = مقفول لحد ما السيرفر يرد.
+      if (inviteExpiresAt == null) {
+        inviteBlocked = true;
+        inviteReason = 'unknown';
+      }
       await _touchInviteTrusted();
       final blocked = prefs.getBool(accountScopedKey('invite_blocked')) ?? false;
       final reason = prefs.getString(accountScopedKey('invite_reason')) ?? '';
@@ -3722,6 +3968,9 @@ class AccountStore {
   }
 
   /// مراقبة الصلاحية بالساعة: أول ما وقت الانتهاء يعدّي بنقفل التطبيق في الحال.
+  /// إيقاف مؤقت مراقبة الدعوة (بيستخدموه التستات عشان ما يفضلش مؤقت شغال).
+  void stopInviteWatch() { _inviteTimer?.cancel(); _inviteTimer = null; }
+
   void _startInviteWatch() {
     _inviteTimer?.cancel();
     if (inviteExpiresAt == null) return;
@@ -5767,6 +6016,10 @@ class SyncService {
             // السيرفر محتاج نوع الحركة: purchase / return_sale / return_purchase / adjust
             final kind = '${row['type'] ?? ''}'.trim();
             payload['kind'] = kind.isNotEmpty ? kind : (numOf(row['qty']) > 0 ? 'purchase' : '');
+            // الجرد لازم يتبعت ومعاه الجهاز ووقت العدّاد (created_at) عشان السيرفر
+            // يطبق الكمية النهائية بس لو الجرد أحدث من آخر حركة على الصنف
+            payload['device_id'] = await deviceId();
+            if (kind == 'adjust') payload['device_tag'] = await deviceTag();
           } else if (table == 'sales') {
             payload.addAll({
               'code': '${row['code']}',
@@ -5781,6 +6034,9 @@ class SyncService {
             });
             final ono = '${row['order_no'] ?? ''}'.trim();
             if (ono.isNotEmpty) payload['order_no'] = ono;
+            // السيرفر لازم يعرف الجهاز: مين عمل الأوردر ومن أنهي جهاز
+            payload['device_id'] = await deviceId();
+            payload['device_tag'] = await deviceTag();
           } else if (table == 'expenses') {
             payload.addAll({
               'title': '${row['title']}',
@@ -5851,21 +6107,40 @@ class SyncService {
               failed.add(table);
               break;
             } else if (_isDuplicateError(e) && table == 'sales' && '${payload['order_no'] ?? ''}'.isNotEmpty) {
-              // البيع اتسجل قبل كده بنفس رقم الأوردر (الرقم بقى فريد لكل حساب):
-              // بناخد رقم السيرفر مكان الـ sync_id المحلي وبنعتبر الصف خلص
+              // تعارض على رقم الأوردر: ممنوع ناخد id بيعة تانية.
+              // لو الصف اللي على السيرفر هو نفس صفنا (نفس المعرّف) يبقى خلص،
+              // ولو صف تاني بنولّد رقم جديد بكود جهاز جديد ونعيد المحاولة مرة واحدة،
+              // ولو فشلت كمان الصف بيتحجز في sync_rejects ويظهر للمستخدم.
+              String existingId = '';
               try {
                 final found = await client.from('sales').select('id').eq('user_id', user.id).eq('order_no', '${payload['order_no']}').maybeSingle();
-                final sid = '${found?['id'] ?? ''}'.trim();
-                if (sid.isNotEmpty) {
-                  await db.db.update('sales', {'sync_id': sid}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
-                  logIt('MartIQ sync: adopted server sale id');
-                  done.add(sid);
-                  continue;
-                }
+                existingId = '${found?['id'] ?? ''}'.trim();
               } catch (err) {
-                logIt('MartIQ sync: sale id adopt failed: $err');
+                logIt('MartIQ sync: sale dup lookup failed: $err');
               }
-              done.add('${row['sync_id']}');
+              if (existingId.isNotEmpty && existingId == '${row['sync_id']}') {
+                await db.db.update('sales', {'dirty': 0}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
+                done.add('${row['sync_id']}');
+                continue;
+              }
+              var retried = false;
+              try {
+                final used = await _usedOrderNos(db.db);
+                final tag = await newDeviceTag();
+                final n = _nextFreeOrderNo((await _seq5(db.db)) + 1, used, tag);
+                await _saveSeq5(db.db, n);
+                final newNo = formatOrderNo(n, tag);
+                final retry = Map<String, dynamic>.from(payload)..['order_no'] = newNo;
+                await withRetry(() => client.from(table).upsert(retry));
+                await db.db.update('sales', {'order_no': newNo}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
+                logIt('MartIQ sync: sale retried with new order_no $newNo');
+                retried = true;
+              } catch (err) {
+                logIt('MartIQ sync: sale retry failed: $err');
+              }
+              if (retried) { done.add('${row['sync_id']}'); continue; }
+              await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e));
+              await db.db.update('sales', {'dirty': 0}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
               continue;
             } else if (_isDuplicateError(e)) {
               logIt('MartIQ sync: duplicate row treated as done ($table)');
@@ -6099,6 +6374,9 @@ String inviteBlockedMessage(String raw) {
   // شاشة الدعوة الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
   if (r.contains('revoked') || r.contains('revoke')) return 'تم إلغاء دعوة حسابك\nاضغط على الزر أدناه للحصول على كود جديد';
   if (r.contains('expired') || r.contains('expire')) return 'انتهت دعوة حسابك. اكتب كود دعوة جديد من المشرف لتعود إلى العمل بكل بياناتك.';
+  // fail-closed: مفيش دعوة نشطة أو الحالة مش معروفة
+  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك محتاج كود دعوة نشط. اكتب كود دعوة من المشرف لتعود إلى العمل بكل بياناتك.';
+  if (r.contains('unknown')) return 'تعذر التحقق من كود الدعوة. اتصل بالإنترنت وافتح التطبيق تاني، أو اكتب كود دعوة جديد.';
   if (raw.trim().isEmpty) return 'تم إيقاف الكود على حسابك. اكتب كود دعوة صالح من المشرف للمتابعة.';
   return inviteReasonArabic(raw);
 }
@@ -7139,6 +7417,19 @@ class _MartIQAppState extends State<MartIQApp> with WidgetsBindingObserver {
     appThemeMode.removeListener(_onMode);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// التطبيق خارج المقدمة: نقفل التصوير فورًا (بلقطة «التطبيقات الحديثة»)،
+  /// وأول ما يرجع نعيد التقييم بالقيمة الحقيقية — فالتصوير يرجع شغال لو مش مقفول.
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final pin = PinLock.instance;
+      final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
+      final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
+      setSecureWindow(showLock, force: true);
+    } else {
+      setSecureWindow(true, force: true);
+    }
   }
 
   @override void didChangePlatformBrightness() { if (mounted) setState(() {}); }
@@ -10257,6 +10548,99 @@ class _WipeDataPageState extends State<WipeDataPage> {
 }
 
 /// «الإعدادات» بقت مدخل لثلاث صفحات: الحساب، النسخ الاحتياطي، مظهر التطبيق.
+/// كود الجهاز: حرفان لاتين كبيران بيبدا بيهم رقم الأوردر الجديد (AB-10001).
+class DeviceTagPage extends StatefulWidget {
+  const DeviceTagPage({super.key});
+  @override State<DeviceTagPage> createState() => _DeviceTagPageState();
+}
+
+class _DeviceTagPageState extends State<DeviceTagPage> {
+  final _c = TextEditingController();
+  bool loading = true;
+  bool busy = false;
+  String current = '';
+  String error = '';
+  String ok = '';
+
+  @override void initState() { super.initState(); _load(); }
+  @override void dispose() { _c.dispose(); super.dispose(); }
+
+  Future<void> _load() async {
+    final tag = await deviceTag();
+    if (!mounted) return;
+    setState(() { current = tag; _c.text = tag; loading = false; });
+  }
+
+  Future<void> _save() async {
+    final t = _c.text.trim().toUpperCase();
+    if (!isValidDeviceTag(t)) { setState(() { error = 'الشكل المسموح: حرف + حرف أو رقم، مثال AB أو A1'; ok = ''; }); return; }
+    if (t == current) { setState(() { error = ''; ok = 'الكود زي ما هو'; }); return; }
+    setState(() { busy = true; error = ''; ok = ''; });
+    final me = await deviceId();
+    String? uid;
+    try { uid = Supabase.instance.client.auth.currentUser?.id; } catch (_) { uid = null; }
+    if (uid != null) {
+      // الكود مش ينفع يبقى مستخدم على جهاز تاني في نفس الحساب
+      try {
+        final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id').eq('user_id', uid).eq('tag', t);
+        final other = (rows as List).any((r) => '${(r as Map)['device_id'] ?? ''}'.trim() != me);
+        if (other) {
+          if (mounted) setState(() { busy = false; error = 'الكود ده مستخدم على جهاز تاني. اختار كود غيره.'; });
+          return;
+        }
+      } catch (e) {
+        logIt('MartIQ device tag check: $e');
+      }
+    }
+    await saveDeviceTag(t);
+    if (uid != null) {
+      try {
+        await Supabase.instance.client.from('device_tags').upsert({
+          'user_id': uid,
+          'tag': t,
+          'device_id': me,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'user_id,tag');
+      } catch (e) {
+        logIt('MartIQ device tag save: $e');
+      }
+    }
+    if (!mounted) return;
+    setState(() { current = t; busy = false; ok = 'تم. الأوردرات الجديدة هتاخد الكود $t'; });
+  }
+
+  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+    appBar: AppBar(title: const Text('كود الجهاز')),
+    body: loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 20), children: [
+      Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('حرفين بيبدا بيهم رقم الأوردر الجديد، مثال: $current-10001', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14)),
+        const SizedBox(height: 6),
+        Text('الأوردرات القديمة مش هتتغير.', style: TextStyle(color: muted, fontSize: 11.5)),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _c,
+          textAlign: TextAlign.center,
+          textCapitalization: TextCapitalization.characters,
+          maxLength: 2,
+          textDirection: TextDirection.ltr,
+          style: TextStyle(color: navy, fontWeight: FontWeight.w900, fontSize: 22, letterSpacing: 4),
+          decoration: InputDecoration(counterText: '', hintText: 'مثال: AB أو A1', hintStyle: TextStyle(color: muted.withValues(alpha: 0.55), fontSize: 16, letterSpacing: 0)),
+          onChanged: (v) { final up = v.toUpperCase(); if (up != v) { _c.value = TextEditingValue(text: up, selection: TextSelection.collapsed(offset: up.length)); } },
+        ),
+        if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error, style: TextStyle(color: danger, fontSize: 12))),
+        Padding(padding: const EdgeInsets.only(top: 6), child: Text('يسمح بحرفين فقط: حرف كبير + حرف أو رقم', style: TextStyle(color: muted, fontSize: 11))),
+        if (ok.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(ok, style: TextStyle(color: sage, fontSize: 12))),
+        const SizedBox(height: 12),
+        SizedBox(height: 46, child: FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: sage, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+          onPressed: busy ? null : _save,
+          child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('حفظ', style: TextStyle(fontWeight: FontWeight.w800)),
+        )),
+      ]))),
+    ]),
+  ));
+}
+
 class SettingsPage extends StatelessWidget {
   final Future<void> Function() onBackup;
   final Future<void> Function() onRestore;
@@ -10284,6 +10668,9 @@ class SettingsPage extends StatelessWidget {
       _entry(context, Icons.inventory_outlined, 'البيانات والاستعادة', 'نسخ واستعادة وحذف البيانات', BackupSettingsPage(onBackup: onBackup, onRestore: onRestore)),
       const SizedBox(height: 12),
       _entry(context, Icons.tune_outlined, 'التخصيص', 'مظهر التطبيق والعملة', const AppearanceSettingsPage()),
+      const SizedBox(height: 12),
+      const SizedBox(height: 12),
+      _entry(context, Icons.sync_problem_outlined, 'عمليات لم تتزامن', 'عمليات اترفضت وقت الرفع وتحتاج مراجعة', const UnsyncedPage()),
     ]),
   ));
 }
@@ -10705,6 +11092,10 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   final pass2 = TextEditingController();
   final oldPass = TextEditingController();
   bool busyShop = false;
+  final devTag = TextEditingController();
+  bool busyTag = false;
+  String devTagErr = '';
+  String devTagOk = '';
   bool busyPass = false;
   String? note;
   String noteScope = '';
@@ -10754,7 +11145,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   }
 
   @override void dispose() {
-    shop.dispose(); pass.dispose(); pass2.dispose(); super.dispose();
+    devTag.dispose(); shop.dispose(); pass.dispose(); pass2.dispose(); oldPass.dispose(); super.dispose();
   }
 
   void _msg(String t, String scope) { if (mounted) setState(() { note = t; noteScope = scope; }); }
@@ -10785,8 +11176,52 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       final v = prefs.getBool(accountScopedKey('show_shop_name')) ?? false;
       final m = themeModeFrom(prefs.getString(accountScopedKey('theme_mode')) ?? 'system');
       appThemeMode.value = m;
-      if (mounted) setState(() { showShopName = v; shopNameInBar.value = v; });
+      final tag = await deviceTag();
+      if (mounted) setState(() { showShopName = v; shopNameInBar.value = v; devTag.text = tag; });
+      // الكود ملك الجهاز: لو نفس الكود مسجل على جهاز تاني في نفس الحساب نبه المستخدم
+      try {
+        final uid = cloudReady ? Supabase.instance.client.auth.currentUser?.id : null;
+        if (uid != null) {
+          final me = await deviceId();
+          final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id').eq('user_id', uid).eq('tag', tag);
+          final other = (rows as List).any((r) => '${(r as Map)['device_id'] ?? ''}'.trim() != me);
+          if (other && mounted) setState(() { devTagErr = 'الكود ده مسجل على جهاز تاني في نفس الحساب. غيّره لجهازك.'; });
+        }
+      } catch (e) {
+        logIt('MartIQ device tag load check: $e');
+      }
     } catch (_) {}
+  }
+
+  /// حفظ كود الجهاز (الحرفين اللي بيبدا بيهم رقم الأوردر الجديد).
+  Future<void> _saveTag() async {
+    final t = devTag.text.trim().toUpperCase();
+    if (!isValidDeviceTag(t)) { setState(() { devTagErr = 'الشكل المسموح: حرف + حرف أو رقم، مثال AB أو A1'; devTagOk = ''; }); return; }
+    setState(() { busyTag = true; devTagErr = ''; devTagOk = ''; });
+    final me = await deviceId();
+    String? uid;
+    try { uid = Supabase.instance.client.auth.currentUser?.id; } catch (_) { uid = null; }
+    if (uid != null) {
+      try {
+        final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id').eq('user_id', uid).eq('tag', t);
+        final other = (rows as List).any((r) => '${(r as Map)['device_id'] ?? ''}'.trim() != me);
+        if (other) {
+          if (mounted) setState(() { busyTag = false; devTagErr = 'الكود ده مستخدم على جهاز تاني. اختار كود غيره.'; });
+          return;
+        }
+      } catch (e) { logIt('MartIQ device tag check: $e'); }
+    }
+    await saveDeviceTag(t);
+    if (uid != null) {
+      try {
+        await Supabase.instance.client.from('device_tags').upsert({
+          'user_id': uid, 'tag': t, 'device_id': me,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'user_id,tag');
+      } catch (e) { logIt('MartIQ device tag save: $e'); }
+    }
+    if (!mounted) return;
+    setState(() { busyTag = false; devTag.text = t; devTagOk = 'تم. الأوردرات الجديدة هتاخد $t'; });
   }
 
   Future<void> _saveShop() async {
@@ -10983,6 +11418,26 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           const SizedBox(height: 6),
           SizedBox(width: double.infinity, child: FilledButton(onPressed: busyShop ? null : _saveShop, style: FilledButton.styleFrom(backgroundColor: _acctButtonFill, foregroundColor: onBrand, minimumSize: const Size(0, 46), disabledBackgroundColor: _acctButtonFill.withValues(alpha: .55), disabledForegroundColor: onBrand), child: const Text('حفظ الاسم', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
           _noteBox('shop'),
+          const SizedBox(height: 14),
+          Text('كود الجهاز', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: muted)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: devTag,
+            textAlign: TextAlign.center,
+            maxLength: 2,
+            textDirection: TextDirection.ltr,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 3, color: navy),
+            decoration: _acctDeco('مثال: AB أو A1').copyWith(counterText: '', hintStyle: TextStyle(fontSize: 13, letterSpacing: 0, color: muted.withValues(alpha: .55))),
+            onChanged: (v) {
+              final up = v.toUpperCase();
+              if (up != v) devTag.value = TextEditingValue(text: up, selection: TextSelection.collapsed(offset: up.length));
+            },
+          ),
+          Padding(padding: const EdgeInsets.only(top: 2), child: Text('يسمح بحرفين فقط: حرف كبير + حرف أو رقم', style: TextStyle(fontSize: 11, color: muted))),
+          if (devTagErr.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(devTagErr, style: TextStyle(fontSize: 11.5, color: danger))),
+          if (devTagOk.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(devTagOk, style: TextStyle(fontSize: 11.5, color: sage))),
+          const SizedBox(height: 6),
+          SizedBox(width: double.infinity, child: FilledButton(onPressed: busyTag ? null : _saveTag, style: FilledButton.styleFrom(backgroundColor: _acctButtonFill, foregroundColor: onBrand, minimumSize: const Size(0, 46), disabledBackgroundColor: _acctButtonFill.withValues(alpha: .55), disabledForegroundColor: onBrand), child: const Text('حفظ الكود', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
         ])),
       ),
       const SizedBox(height: 12),
