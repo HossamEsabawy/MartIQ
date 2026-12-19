@@ -1273,6 +1273,10 @@ class _PinRecoveryScreenState extends State<PinRecoveryScreen> {
       Text('استعادة رمز القفل', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: navy)),
       const SizedBox(height: 6),
       Text(sent ? 'أدخل كود التحقق المرسل إلى بريدك الإلكتروني' : 'سنرسل كود التحقق على بريدك الإلكتروني', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: muted, height: 1.5)),
+      if (!sent) ...[
+        const SizedBox(height: 5),
+        Text('إن لم تجد الكود، افحص مجلد الرسائل غير المرغوب فيها', textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: muted.withValues(alpha: .85), height: 1.4)),
+      ],
       const SizedBox(height: 16),
       if (sent) ...[
         TextField(controller: code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'كود التحقق', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
