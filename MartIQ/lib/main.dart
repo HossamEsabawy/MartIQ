@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.12';
+const appVersion = '3.1.13';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
@@ -967,15 +967,18 @@ LockStore _defaultLockStore() {
 
 /// نافذة الجهاز: بتقفل التصوير ولقطة «التطبيقات الحديثة» وقت القفل بس.
 const MethodChannel secureWindowChannel = MethodChannel('martiq/secure');
+/// آخر حالة الجسر عرفها بنجاح. مابتتغيّرش غير بعد ما النداء ينجح، فالحالتين بيفضلوا متطابقين.
 bool secureWindowOn = false;
+/// مزامنة أولية إجبارية مع الجسر، مرة واحدة في الجلسة، أول ما حالة القفل تبقى معروفة.
+bool secureWindowSynced = false;
 
-Future<void> setSecureWindow(bool on) async {
-  if (on == secureWindowOn) return;
-  secureWindowOn = on;
+Future<void> setSecureWindow(bool on, {bool force = false}) async {
+  if (!force && on == secureWindowOn) return;
   try {
     await secureWindowChannel.invokeMethod('setSecure', on);
+    secureWindowOn = on;
   } catch (e) {
-    // على سطح مكتب/اختبار مفيش جسر: الشاشة بتفضل زي ما هي.
+    // النداء مافشلش غيّر الحالة: المحاولة الجاية (أول rebuild) بتعيد بنفس القيمة.
     logIt('MartIQ secure window: $e');
   }
 }
@@ -7016,8 +7019,14 @@ Widget appLockShell(BuildContext ctx, Widget? child) => Directionality(
       // وبعد ما يتكتب كود جديد صحيح القفل بيظهر. مفيش أي صفحة تانية فوق القفل.
       final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
       final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
-      // منع التصوير شغال وقت القفل بس
-      if (showLock != secureWindowOn) {
+      // منع التصوير شغال وقت القفل بس.
+      // النافذة الأصلية بتفتح وFLAG_SECURE متفعّل دايمًا (حماية أول فريم)، فلازم مزامنة
+      // إجبارية واحدة أول ما حالة القفل تبقى معروفة — وإلا الفلاج بيفضل شغال طول الجلسة.
+      final lockKnown = pin.ready || (AccountStore.instance.inviteChecked && !AccountStore.instance.signedIn);
+      if (lockKnown && !secureWindowSynced) {
+        secureWindowSynced = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => setSecureWindow(showLock, force: true));
+      } else if (showLock != secureWindowOn) {
         WidgetsBinding.instance.addPostFrameCallback((_) => setSecureWindow(showLock));
       }
       return Stack(children: [
@@ -7711,7 +7720,7 @@ class _AccountsHubState extends State<AccountsHub> {
   String tab = 'expenses';
   @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: pillTabs(const [['expenses', 'المصروفات'], ['customers', 'العملاء'], ['suppliers', 'الموردين']], tab, (k) => setState(() => tab = k))),
-    Expanded(child: ManagementPage(key: ValueKey('accounts-$tab'), embedded: false, only: {tab})),
+    Expanded(child: ManagementPage(key: ValueKey('accounts-$tab'), embedded: false, only: {tab}, edgeToEdge: true)),
   ]));
 }
 
@@ -8219,7 +8228,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     } catch (e) {
       logIt('MartIQ restore: $e');
       if (mounted) {
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, title: const Text('لم تكتمل الاستعادة'), content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('تمام'))]));
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, title: const Text('لم تكتمل الاستعادة'), content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))]));
       }
     } finally {
       // المزامنة ترجع تشتغل في كل الحالات، حتى لو الاستعادة فشلت
@@ -8445,7 +8454,10 @@ class ManagementPage extends StatefulWidget {
   final bool embedded;
   /// صفحة واحدة بس: 'expenses' أو 'customers' أو 'suppliers' أو 'ret_purchase' أو 'ret_sale'.
   final Set<String>? only;
-  const ManagementPage({super.key, this.embedded = false, this.only});
+  /// تاب «الحسابات» بس: الكارت بياخد هامش الليستة نفسه (12) زي باقي التابات.
+  /// أي شاشة تانية (الرئيسية، المرتجعات) بتفضل على الهامش القديم بالحرف.
+  final bool edgeToEdge;
+  const ManagementPage({super.key, this.embedded = false, this.only, this.edgeToEdge = false});
   @override State<ManagementPage> createState() => _ManagementPageState();
 }
 
@@ -9092,7 +9104,7 @@ class _ManagementPageState extends State<ManagementPage> {
 
   Widget _section({Key? key, required String title, required String subtitle, required IconData icon, required Color color, required String total, required List<Widget> form, required Widget table, Widget? footer, String tag = ''}) => (tag.isNotEmpty && !_shows(tag)) ? const SizedBox.shrink() : Card(
     key: key,
-    margin: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+    margin: widget.edgeToEdge ? EdgeInsets.zero : const EdgeInsets.fromLTRB(12, 0, 12, 0),
     elevation: 0, color: card, clipBehavior: Clip.antiAlias,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -9253,7 +9265,7 @@ class _ManagementPageState extends State<ManagementPage> {
               content: Text('لم تكتمل المزامنة. بياناتك على الجهاز كما هي، وسنحاول مرة أخرى بشكل تلقائي. إن استمرت المشكلة، أرسل لنا التفاصيل بالزر أدناه.', style: TextStyle(fontSize: 13.5, height: 1.6)),
               actions: [
                 TextButton(onPressed: () async { await copyThenClear(SyncService.lastErrorDetail); if (ctx.mounted) Navigator.pop(ctx); if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('تم نسخ التفاصيل — أرسل لنا ما تم نسخه'))); }, child: const Text('انسخ التفاصيل')),
-                FilledButton(onPressed: () => Navigator.pop(ctx), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('تمام')),
+                FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
               ],
             )),
           )),
@@ -9446,11 +9458,13 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.13': [
+    'تم إصلاح منع تصوير الشاشة؛ أصبح يعمل وقت القفل فقط.',
+  ],
   '3.1.12': [
     'تم تبسيط كارت ربح البيع اليوم وإزالة السطر الصغير منه.',
     'كروت الرئيسية الثلاثة أصبحت بنفس الارتفاع والمحاذاة.',
     'السحب بين الصفحات بقى يقف عند أول صفحة وآخر صفحة.',
-    'زر «موافق» في نافذة الإصدار بقى بنفس لون باقي أزرار التأكيد.',
   ],
   '3.1.11': [
     'تم إصلاح اسم «إيقاف رمز القفل» في كل الشاشات.',
@@ -9516,7 +9530,7 @@ class AboutPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
               child: SizedBox(width: double.infinity, height: 46, child: FilledButton(
                 onPressed: () => Navigator.pop(ctx),
-                style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                 child: const Text('موافق', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
               )),
             ),
@@ -12108,7 +12122,7 @@ class SalesLogCard extends StatelessWidget {
                   Text('الربح: ${profit == null ? '—' : money.format(profit)}', style: TextStyle(color: navy, fontSize: 13)),
                   Text('التاريخ: ${_dayLabel(r['created_at'])}', style: TextStyle(color: navy, fontSize: 13)),
                 ]),
-                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('تمام'))],
+                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
               ));
             }
             return SingleChildScrollView(
