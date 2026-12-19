@@ -8219,7 +8219,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     } catch (e) {
       logIt('MartIQ restore: $e');
       if (mounted) {
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, title: const Text('لم تكتمل الاستعادة'), content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))]));
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, title: const Text('لم تكتمل الاستعادة'), content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('تمام'))]));
       }
     } finally {
       // المزامنة ترجع تشتغل في كل الحالات، حتى لو الاستعادة فشلت
@@ -9253,7 +9253,7 @@ class _ManagementPageState extends State<ManagementPage> {
               content: Text('لم تكتمل المزامنة. بياناتك على الجهاز كما هي، وسنحاول مرة أخرى بشكل تلقائي. إن استمرت المشكلة، أرسل لنا التفاصيل بالزر أدناه.', style: TextStyle(fontSize: 13.5, height: 1.6)),
               actions: [
                 TextButton(onPressed: () async { await copyThenClear(SyncService.lastErrorDetail); if (ctx.mounted) Navigator.pop(ctx); if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('تم نسخ التفاصيل — أرسل لنا ما تم نسخه'))); }, child: const Text('انسخ التفاصيل')),
-                FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+                FilledButton(onPressed: () => Navigator.pop(ctx), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('تمام')),
               ],
             )),
           )),
@@ -9450,6 +9450,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'تم تبسيط كارت ربح البيع اليوم وإزالة السطر الصغير منه.',
     'كروت الرئيسية الثلاثة أصبحت بنفس الارتفاع والمحاذاة.',
     'السحب بين الصفحات بقى يقف عند أول صفحة وآخر صفحة.',
+    'زر «موافق» في نافذة الإصدار بقى بنفس لون باقي أزرار التأكيد.',
   ],
   '3.1.11': [
     'تم إصلاح اسم «إيقاف رمز القفل» في كل الشاشات.',
@@ -9515,7 +9516,7 @@ class AboutPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
               child: SizedBox(width: double.infinity, height: 46, child: FilledButton(
                 onPressed: () => Navigator.pop(ctx),
-                style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                 child: const Text('موافق', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
               )),
             ),
@@ -12107,7 +12108,7 @@ class SalesLogCard extends StatelessWidget {
                   Text('الربح: ${profit == null ? '—' : money.format(profit)}', style: TextStyle(color: navy, fontSize: 13)),
                   Text('التاريخ: ${_dayLabel(r['created_at'])}', style: TextStyle(color: navy, fontSize: 13)),
                 ]),
-                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('تمام'))],
               ));
             }
             return SingleChildScrollView(
