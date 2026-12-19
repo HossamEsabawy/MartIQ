@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.1';
+const appVersion = '3.1.2';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -782,13 +782,19 @@ class PinScreen extends StatefulWidget {
 
 enum PinMode { unlock, create, change }
 
-class _PinScreenState extends State<PinScreen> {
+class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMixin {
   String step = 'current';
   String first = '';
   String current = '';
   String error = '';
   bool busy = false;
   final pass = TextEditingController();
+  /// الاستعادة بتترسم جوه القفل نفسه: القفل فوق الـNavigator، فمفيش صفحة تتفتح فوقه.
+  bool _recovering = false;
+  /// رمز غلط: النقط بتبقى حمرا لحظة، والصف بيهتز مرة واحدة وبعدها يرجع مكانه.
+  bool _wrong = false;
+  late final AnimationController _shake = AnimationController(vsync: this, duration: const Duration(milliseconds: 380));
+  Timer? _wrongTimer;
 
   @override void initState() {
     super.initState();
@@ -800,7 +806,15 @@ class _PinScreenState extends State<PinScreen> {
     step = widget.mode == PinMode.change ? 'current' : (widget.mode == PinMode.create ? 'new' : 'current');
   }
 
-  @override void dispose() { pass.dispose(); super.dispose(); }
+  @override void dispose() { _wrongTimer?.cancel(); _shake.dispose(); pass.dispose(); super.dispose(); }
+
+  /// اهتزازة واحدة قصيرة: إشارة إن الرمز غلط، مش بونص.
+  void _shakeOnce() {
+    _wrongTimer?.cancel();
+    setState(() => _wrong = true);
+    _shake.forward(from: 0);
+    _wrongTimer = Timer(const Duration(milliseconds: 900), () { if (mounted) setState(() => _wrong = false); });
+  }
 
   String get _title {
     if (widget.mode == PinMode.create) return step == 'password' ? 'تأكيد بكلمة المرور' : (step == 'confirm' ? 'أعد كتابة الرمز' : 'اختر رمز القفل');
@@ -839,6 +853,7 @@ class _PinScreenState extends State<PinScreen> {
         }
       });
       if (ok && mounted) { AccountStore.instance.bumpRevision(); setState(() {}); }
+      if (!ok && mounted) _shakeOnce();
       return;
     }
     if (widget.mode == PinMode.create) {
@@ -890,6 +905,7 @@ class _PinScreenState extends State<PinScreen> {
   }
 
   @override Widget build(BuildContext context) {
+    if (_recovering) return PinRecoveryScreen(onClose: () => setState(() { _recovering = false; current = ''; error = ''; }));
     final dark = activePalette.value == darkPalette;
     final showPass = step == 'password';
     return Directionality(textDirection: TextDirection.rtl, child: Scaffold(
@@ -906,22 +922,34 @@ class _PinScreenState extends State<PinScreen> {
           const SizedBox(height: 18),
         ],
         if (widget.mode != PinMode.unlock && _title.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 18), child: Text(_title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: navy))),
-        // صناديق الكود
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (var i = 0; i < PinLock.pinLen; i++)
-            Container(
-              width: 42, height: 52,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                color: card,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: i < current.length ? brandFill : line, width: i < current.length ? 1.6 : 1),
-              ),
-              child: Center(child: i < current.length
-                ? Container(width: 12, height: 12, decoration: BoxDecoration(color: navy, shape: BoxShape.circle))
-                : const SizedBox.shrink()),
-            ),
-        ]),
+        // النقط: دواير على قرص فاتح — مليانة لما يتكتب، وحلقة رفيعة لما تبقى فاضية.
+        // بتتعبأ من الشمال لليمين زي الكيبورد، وبتتهز مرة واحدة لو الرمز غلط.
+        AnimatedBuilder(
+          animation: _shake,
+          builder: (_, __) {
+            final t = _shake.value;
+            final dx = t == 0 ? 0.0 : (1 - t) * 7 * sin(t * pi * 6);
+            return Transform.translate(
+              offset: Offset(dx, 0),
+              child: Directionality(textDirection: TextDirection.ltr, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (var i = 0; i < PinLock.pinLen; i++)
+                  Container(
+                    width: 46, height: 46,
+                    margin: const EdgeInsets.symmetric(horizontal: 5),
+                    decoration: BoxDecoration(color: softFill, shape: BoxShape.circle),
+                    child: Center(child: Container(
+                      width: 15, height: 15,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: i < current.length ? (_wrong ? danger : const Color(0xFF12202D)) : Colors.transparent,
+                        border: i < current.length ? null : Border.all(color: muted.withValues(alpha: .55), width: 1.4),
+                      ),
+                    )),
+                  ),
+              ])),
+            );
+          },
+        ),
         const SizedBox(height: 12),
         SizedBox(height: 20, child: error.isEmpty ? null : Text(error, style: TextStyle(fontSize: 12, color: danger))),
         if (showPass) Padding(
@@ -950,10 +978,7 @@ class _PinScreenState extends State<PinScreen> {
               borderRadius: BorderRadius.circular(14),
               child: InkWell(
                 borderRadius: BorderRadius.circular(14),
-                onTap: busy ? null : () async {
-                  final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const PinRecoveryScreen()));
-                  if (done == true && mounted) setState(() { error = ''; current = ''; });
-                },
+                onTap: busy ? null : () => setState(() => _recovering = true),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: line)),
@@ -974,35 +999,56 @@ class _PinScreenState extends State<PinScreen> {
   }
 
   Widget _keypad(bool dark) {
-    Widget key(String d) => Expanded(child: Padding(
+    Widget cell(Widget child, {VoidCallback? onTap}) => Expanded(child: Padding(
       padding: const EdgeInsets.all(5),
-      child: AspectRatio(aspectRatio: 1.45, child: Material(
-        color: card, borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _tap(d),
-          child: Center(child: Text(d, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: navy))),
-        ),
-      )),
+      child: AspectRatio(aspectRatio: 1.45, child: _PinKey(onTap: onTap, child: child)),
     ));
     return Directionality(textDirection: TextDirection.ltr, child: Padding(
       padding: const EdgeInsets.fromLTRB(22, 0, 22, 6),
       child: Column(children: [
-        for (final row in [['1','2','3'], ['4','5','6'], ['7','8','9']]) Row(children: [for (final d in row) key(d)]),
+        for (final row in [['1','2','3'], ['4','5','6'], ['7','8','9']])
+          Row(children: [for (final d in row) cell(Text(d, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: Color(0xFF12202D))), onTap: () => _tap(d))]),
         Row(children: [
           const Expanded(child: SizedBox()),
-          key('0'),
-          Expanded(child: Padding(
-            padding: const EdgeInsets.all(5),
-            child: AspectRatio(aspectRatio: 1.45, child: Material(
-              color: Colors.transparent, borderRadius: BorderRadius.circular(14),
-              child: InkWell(borderRadius: BorderRadius.circular(14), onTap: _back, child: Center(child: Icon(Icons.backspace_outlined, size: 21, color: navy))),
-            )),
-          )),
+          cell(const Text('0', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: Color(0xFF12202D))), onTap: () => _tap('0')),
+          cell(Icon(Icons.backspace_outlined, size: 21, color: navy), onTap: _back),
         ]),
       ]),
     ));
   }
+}
+
+
+/// مفتاح الكيبورد: مربع بحواف ناعمة، بضغطة بسيطة لتحت وظل خفيف وهزة لمس.
+class _PinKey extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const _PinKey({required this.child, this.onTap});
+  @override State<_PinKey> createState() => _PinKeyState();
+}
+
+class _PinKeyState extends State<_PinKey> {
+  bool down = false;
+  @override Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTapDown: (_) => setState(() => down = true),
+    onTapCancel: () => setState(() => down = false),
+    onTapUp: (_) { setState(() => down = false); HapticFeedback.selectionClick(); widget.onTap?.call(); },
+    child: AnimatedScale(
+      scale: down ? .96 : 1,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOut,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 90),
+        decoration: BoxDecoration(
+          color: softFill,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: down ? [BoxShadow(color: Colors.black.withValues(alpha: .10), blurRadius: 10, offset: const Offset(0, 3))] : const [],
+        ),
+        child: Center(child: widget.child),
+      ),
+    ),
+  );
 }
 
 /// صفحة تعديل رمز القفل من الإعدادات: الرمز الحالي، الجديد، تأكيده، وكلمة المرور.
@@ -1025,13 +1071,10 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   /// تشغيل القفل: لو مفيش رمز، بنروح لشاشة إنشاء الرمز. إطفاؤه: كلمة المرور الأول.
   Future<void> _toggle(bool on) async {
     if (on == lockOn) return;
-    if (on) {
-      final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const PinScreen(mode: PinMode.create)));
-      if (!mounted) return;
-      setState(() => lockOn = PinLock.instance.hasPin);
-      if (ok == true) Navigator.pop(context);
-      return;
-    }
+    // السويتش مجرد اختيار: بيشغّل الحقول ويخفّي التعتيم، ومش بيفتح أي شاشة ولا نافذة.
+    if (on) { setState(() { lockOn = true; error = ''; }); return; }
+    // مفيش رمز محفوظ أصلاً؟ يتطفي على طول من غير كلمة مرور.
+    if (!PinLock.instance.hasPin) { setState(() { lockOn = false; error = ''; }); return; }
     final pwText = await _askPassword();
     if (pwText == null || !mounted) return;
     setState(() { busy = true; error = ''; });
@@ -1062,25 +1105,31 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   }
 
   Future<void> _save() async {
+    // مفيش رمز قبل كده؟ مفيش «رمز حالي» نتأكد منه — أول رمز بيتعمل هنا.
+    final had = PinLock.instance.hasPin;
     final a = cur.text.trim(), b = next.text.trim(), c = confirm.text.trim();
-    if (a.length != PinLock.pinLen || b.length != PinLock.pinLen || c.length != PinLock.pinLen) {
+    if (b.length != PinLock.pinLen || c.length != PinLock.pinLen || (had && a.length != PinLock.pinLen)) {
       setState(() => error = 'الرمز ٦ أرقام');
       return;
     }
     if (b != c) { setState(() => error = 'الرمزين مش زي بعض'); return; }
     if (pw.text.isEmpty) { setState(() => error = 'اكتب كلمة المرور للتأكيد'); return; }
     setState(() { busy = true; error = ''; });
-    final ok = await PinLock.instance.check(a);
-    if (!ok) {
-      if (mounted) setState(() { busy = false; error = 'الرمز الحالي غلط'; });
-      return;
+    if (had) {
+      final ok = await PinLock.instance.check(a);
+      if (!ok) {
+        if (mounted) setState(() { busy = false; error = 'الرمز الحالي غلط'; });
+        return;
+      }
     }
     final err = await PinLock.instance.setPin(b, password: pw.text);
     if (!mounted) return;
     setState(() { busy = false; error = err ?? ''; });
     if (err == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('تم تغيير رمز القفل')));
-      Navigator.pop(context);
+      cur.clear(); next.clear(); confirm.clear(); pw.clear();
+      AccountStore.instance.bumpRevision();
+      if (mounted) setState(() { lockOn = PinLock.instance.hasPin; });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(had ? 'تم تغيير رمز القفل' : 'تم تشغيل رمز القفل')));
     }
   }
 
@@ -1099,23 +1148,28 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
           const SizedBox(height: 2),
           Text('الرمز ٦ أرقام، ونفس الرمز مطلوب على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted, height: 1.4)),
           const SizedBox(height: 12),
-          TextField(controller: cur, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'الرمز الحالي', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
-          const SizedBox(height: 8),
-          TextField(controller: next, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'الرمز الجديد', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
-          const SizedBox(height: 8),
-          TextField(controller: confirm, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد الرمز الجديد', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
-          const SizedBox(height: 8),
-          TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور', prefixIcon: Icon(Icons.lock_outline))),
+          // الحقول دي مالهاش معنى والقفل مطفي: بتتقفل وتخف وتتحول لرمادي
+          Opacity(opacity: lockOn ? 1 : .45, child: IgnorePointer(ignoring: !lockOn, child: Column(children: [
+            if (PinLock.instance.hasPin) ...[
+              TextField(controller: cur, enabled: lockOn && !busy, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'الرمز الحالي', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
+              const SizedBox(height: 8),
+            ],
+            TextField(controller: next, enabled: lockOn && !busy, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'الرمز الجديد', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
+            const SizedBox(height: 8),
+            TextField(controller: confirm, enabled: lockOn && !busy, keyboardType: TextInputType.number, maxLength: PinLock.pinLen, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد الرمز الجديد', counterText: '', prefixIcon: Icon(Icons.pin_outlined))),
+            const SizedBox(height: 8),
+            TextField(controller: pw, enabled: lockOn && !busy, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور', prefixIcon: Icon(Icons.lock_outline))),
+          ]))),
           if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error, style: TextStyle(fontSize: 12, color: danger))),
           const SizedBox(height: 12),
           SizedBox(width: double.infinity, child: FilledButton(
-            onPressed: busy ? null : _save,
-            style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 48)),
+            onPressed: (busy || !lockOn) ? null : _save,
+            style: FilledButton.styleFrom(backgroundColor: lockOn ? brandFill : brandFill.withValues(alpha: .35), foregroundColor: onBrand, disabledBackgroundColor: brandFill.withValues(alpha: .35), minimumSize: const Size(0, 48)),
             child: busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Text('حفظ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           )),
           const SizedBox(height: 4),
           Align(alignment: Alignment.centerRight, child: TextButton.icon(
-            onPressed: busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PinRecoveryScreen())),
+            onPressed: (busy || !lockOn) ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PinRecoveryScreen())),
             icon: const Icon(Icons.lock_reset, size: 18),
             label: const Text('نسيت رمز القفل', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
           )),
@@ -1127,9 +1181,11 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
 
 /// استعادة رمز القفل: كود على الإيميل، وبعده رمز قفل جديد.
 class PinRecoveryScreen extends StatefulWidget {
-  const PinRecoveryScreen({super.key, this.preview = false, this.previewStep});
+  const PinRecoveryScreen({super.key, this.preview = false, this.previewStep, this.onClose});
   final bool preview;
   final String? previewStep;
+  /// موجود = الشاشة جوه القفل فوق الـNavigator، مفيش Navigator نستخدمه.
+  final VoidCallback? onClose;
   @override State<PinRecoveryScreen> createState() => _PinRecoveryScreenState();
 }
 
@@ -1139,6 +1195,8 @@ class _PinRecoveryScreenState extends State<PinRecoveryScreen> {
   String error = '';
   int left = 0;
   Timer? timer;
+  bool _creating = false;
+  bool get _inline => widget.onClose != null;
 
   @override void initState() {
     super.initState();
@@ -1177,6 +1235,7 @@ class _PinRecoveryScreenState extends State<PinRecoveryScreen> {
     try {
       await AccountStore.instance.verifyRecoveryCode(_email, code.text.trim());
       if (!mounted) return;
+      if (_inline) { setState(() { _creating = true; busy = false; }); return; }
       final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const PinScreen(mode: PinMode.create)));
       if (done == true && mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -1184,7 +1243,13 @@ class _PinRecoveryScreenState extends State<PinRecoveryScreen> {
     } finally { if (mounted) setState(() => busy = false); }
   }
 
-  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+  @override Widget build(BuildContext context) {
+    // جوه القفل: اختيار الرمز الجديد بيترسم هنا نفسه، مش صفحة فوق الـNavigator
+    if (_creating) return PinScreen(mode: PinMode.create, onDone: () => widget.onClose?.call());
+    return _buildRecovery(context);
+  }
+
+  Widget _buildRecovery(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
     body: SafeArea(child: AuthScroll(child: Column(mainAxisSize: MainAxisSize.min, children: [
       Icon(Icons.lock_reset, size: 48, color: navy),
       const SizedBox(height: 12),
@@ -1202,7 +1267,7 @@ class _PinRecoveryScreenState extends State<PinRecoveryScreen> {
         SizedBox(width: double.infinity, child: FilledButton(onPressed: busy ? null : _send, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 48)), child: Text(busy ? '...' : 'أرسل الكود', style: const TextStyle(fontWeight: FontWeight.bold)))),
       if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: danger))),
       const SizedBox(height: 10),
-      TextButton(onPressed: busy ? null : () => Navigator.pop(context, false), child: Text('رجوع', style: TextStyle(color: muted, fontSize: 13))),
+      TextButton(onPressed: busy ? null : () => _inline ? widget.onClose!() : Navigator.pop(context, false), child: Text('رجوع', style: TextStyle(color: muted, fontSize: 13))),
     ]))),
   ));
 }
