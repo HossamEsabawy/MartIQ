@@ -344,7 +344,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.5';
+const appVersion = '3.1.6';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-17';
 const developerName = 'Hossam Elsabawy';
@@ -8035,12 +8035,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         child: ClipRect(child: LayoutBuilder(builder: (ctx, cons) {
           final w = cons.maxWidth;
           final n = _pages.length;
-          final peek = _dragDx == 0 ? null : ((_safeTab + (_dragDx < 0 ? 1 : -1)) % n + n) % n;
+          // الصفحة اللي بتدخل لازم تكون نفس اللي السحب هينتهي عليها:
+          // يمين = اللي بعدها (بتيجي من الشمال)، شمال = اللي قبلها (بتيجي من اليمين).
+          final rightward = _dragDx > 0;
+          final peek = _dragDx == 0 ? null : ((_safeTab + (rightward ? 1 : -1)) % n + n) % n;
           return Stack(children: [
             Transform.translate(offset: Offset(_dragDx, 0), child: IndexedStack(index: _safeTab, children: _pages)),
             if (peek != null)
               Positioned.fill(child: Transform.translate(
-                offset: Offset(_dragDx + (_dragDx < 0 ? w : -w), 0),
+                offset: Offset(_dragDx + (rightward ? -w : w), 0),
                 child: PrimaryScrollController(
                   controller: _peekScroll,
                   child: KeyedSubtree(key: const ValueKey('swipe-peek'), child: _pages[peek]),
