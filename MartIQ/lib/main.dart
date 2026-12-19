@@ -7804,18 +7804,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   }
 
   /// الصفحة اللي بتدخل: بتتحدد مرة واحدة أول ما نعرف الاتجاه، مش كل فريم.
+  /// مفيش لفّ دائري: عند أول صفحة أو آخر صفحة مفيش صفحة جاية.
   void _ensurePeek(double dx) {
     if (_peekPage != null || dx == 0) return;
     final pages = _builtPages;
-    final n = pages.length;
-    final rightward = dx > 0;
-    _peekPage = pages[((_safeTab + (rightward ? 1 : -1)) % n + n) % n];
+    final idx = _safeTab + (dx > 0 ? 1 : -1);
+    if (idx < 0 || idx >= pages.length) return;
+    _peekPage = pages[idx];
   }
 
   void _swipeUpdate(DragUpdateDetails d) {
     if (_dragBlocked) return;
     final w = MediaQuery.of(context).size.width;
-    final dx = (_drag.value + d.delta.dx).clamp(-w, w);
+    var next = _drag.value + d.delta.dx;
+    // الطرف: السحب بره آخر صفحة أو قبل أول صفحة مابيتحركش خالص — مفيش لفّ
+    final n = _builtPages.length;
+    if (next > 0 && _safeTab + 1 >= n) next = 0;
+    if (next < 0 && _safeTab <= 0) next = 0;
+    final dx = next.clamp(-w, w);
     if (dx == _drag.value) return;
     _ensurePeek(dx);
     _drag.value = dx; // بلا setState: الحركة لوحدها هي اللي بتعيد الرسم
@@ -7835,8 +7841,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     final rightward = flick ? v > 0 : dx > 0;
     final step = rightward ? 1 : -1;
     final n = _builtPages.length;
+    final target = _safeTab + step;
+    // مفيش لفّ دائري: عند آخر صفحة أو أول صفحة الحركة بترجع مكانها
+    if (target < 0 || target >= n) { _settleTo(0, null, flick: flick); return; }
     // الصفحة بتكمل في نفس اتجاه الصباع، مش ترجع بالعكس
-    _settleTo(rightward ? w : -w, ((_safeTab + step) % n + n) % n, flick: flick);
+    _settleTo(rightward ? w : -w, target, flick: flick);
   }
 
   void _settleTo(double target, int? newTab, {bool flick = false}) {
@@ -9440,6 +9449,7 @@ const Map<String, List<String>> kReleaseNotes = {
   '3.1.12': [
     'تم تبسيط كارت ربح البيع اليوم وإزالة السطر الصغير منه.',
     'كروت الرئيسية الثلاثة أصبحت بنفس الارتفاع والمحاذاة.',
+    'السحب بين الصفحات بقى يقف عند أول صفحة وآخر صفحة.',
   ],
   '3.1.11': [
     'تم إصلاح اسم «إيقاف رمز القفل» في كل الشاشات.',
