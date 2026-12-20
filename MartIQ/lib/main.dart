@@ -8424,8 +8424,20 @@ class _HomeDashboardState extends State<HomeDashboard> {
   List<Map<String, Object?>> returns = [];
   bool loading = true;
 
-  @override void initState() { super.initState(); dataRevision.addListener(_onData); refreshTick.addListener(_onData); _load(); }
-  @override void dispose() { dataRevision.removeListener(_onData); refreshTick.removeListener(_onData); super.dispose(); }
+  @override void initState() {
+    super.initState();
+    dataRevision.addListener(_onData);
+    refreshTick.addListener(_onData);
+    // السحب بينتهي بـbumpRevision: من غيره الأرقام بتفضل قديمة لحد أول تعديل محلي
+    AccountStore.instance.revision.addListener(_onData);
+    _load();
+  }
+  @override void dispose() {
+    dataRevision.removeListener(_onData);
+    refreshTick.removeListener(_onData);
+    AccountStore.instance.revision.removeListener(_onData);
+    super.dispose();
+  }
   void _onData() => _load();
 
   bool get _dbBelongsHere {
@@ -13635,8 +13647,20 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   List<Map<String, Object?>> products = [], sales = [], expenses = [], returns = [];
   bool loading = true;
 
-  @override void initState() { super.initState(); refreshTick.addListener(_reload); dataRevision.addListener(_reload); _load(); }
-  @override void dispose() { refreshTick.removeListener(_reload); dataRevision.removeListener(_reload); super.dispose(); }
+  @override void initState() {
+    super.initState();
+    refreshTick.addListener(_reload);
+    dataRevision.addListener(_reload);
+    // التحليلات بتقرا من الداتابيز المحلية: لازم تتحدث بعد السحب كمان
+    AccountStore.instance.revision.addListener(_reload);
+    _load();
+  }
+  @override void dispose() {
+    refreshTick.removeListener(_reload);
+    dataRevision.removeListener(_reload);
+    AccountStore.instance.revision.removeListener(_reload);
+    super.dispose();
+  }
   void _reload() { if (mounted) _load(); }
 
   Future<void> _load() async {
