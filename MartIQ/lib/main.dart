@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.2';
+const appVersion = '3.3.3';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -2210,7 +2210,7 @@ Future<void> createMartiqSchema(Database d) async {
   await d.execute('''CREATE TABLE products(code TEXT PRIMARY KEY, name TEXT NOT NULL, quantity REAL NOT NULL DEFAULT 0, avg_cost REAL NOT NULL DEFAULT 0, sale_price REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
   await d.execute('''CREATE TABLE stock_moves(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, qty REAL NOT NULL, unit_cost REAL NOT NULL, total_cost REAL NOT NULL, type TEXT, target_qty REAL, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
   await d.execute('''CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, product_name TEXT NOT NULL, qty REAL NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL, revenue REAL NOT NULL, gross_profit REAL NOT NULL, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
-  await d.execute('''CREATE TABLE expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount REAL NOT NULL, paid INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
+  await d.execute('''CREATE TABLE expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount REAL NOT NULL, due_date TEXT, paid INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
   await d.execute('''CREATE TABLE IF NOT EXISTS returns(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, product_name TEXT NOT NULL, kind TEXT NOT NULL, qty REAL NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL, amount REAL NOT NULL, profit_delta REAL NOT NULL DEFAULT 0, reason TEXT, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
   await d.execute(kPartyTableSql.replaceAll('%T', 'customers'));
   await d.execute(kPartyTableSql.replaceAll('%T', 'suppliers'));
@@ -2606,6 +2606,20 @@ Future<void> ensureBarcodeTable(Database d) async {
   await d.execute('CREATE INDEX IF NOT EXISTS idx_barcode_product ON product_barcodes(product_code)');
 }
 
+/// عمود تاريخ الاستحقاق في المصروفات: كان ناقص من الجدول المحلي والسحب بيحاول يكتبه،
+/// فكان كل صف مصروف بيفشل. الترحيل بيضيفه مرة واحدة على الأجهزة الموجودة.
+Future<void> ensureExpensesDueDate(Database d) async {
+  try {
+    final cols = await d.rawQuery('PRAGMA table_info(expenses)');
+    final names = cols.map((c) => '${c['name']}').toSet();
+    if (names.isNotEmpty && !names.contains('due_date')) {
+      await d.execute('ALTER TABLE expenses ADD COLUMN due_date TEXT');
+    }
+  } catch (e) {
+    logIt('MartIQ expenses due_date: $e');
+  }
+}
+
 /// جدول «مصدري»: كود المصدر ومقابله اسم الصنف. بيتعبى يدوي، والبحث فيه واحد
 /// للمكتوب يدوي وللسكان لما يتفعل.
 Future<void> ensureSourceTable(Database d) async {
@@ -2828,7 +2842,7 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 8,
+  Future<Database> _openDb(String path) => openDatabase(path, version: 9,
     onCreate: (d, v) => createMartiqSchema(d),
     onUpgrade: (d, old, current) async {
       if (old < 2) {
@@ -2836,6 +2850,7 @@ class ShopDb {
       }
       await ensureSyncColumns(d);
       if (old < 8) await ensureBarcodeTable(d);
+      if (old < 9) await ensureExpensesDueDate(d);
     });
 
   /// نفس صيغة accountScopedKey بس بالمفتاح اللي معانا مش من الجلسة.
@@ -3264,7 +3279,7 @@ class ShopDb {
   }
 
   Future<void> _pushSourceProducts(dynamic client, String userId) async {
-    final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: 300);
+    final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: 50);
     for (final row in dirtyRows) {
       // upsert على الدوام مع merge-duplicates: القيد الفريد مش جزئي، والصف المحذوف بيرجع بنفس الطلب
       final payload = <String, dynamic>{
@@ -3274,7 +3289,14 @@ class ShopDb {
         'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
         'deleted': (row['deleted'] as int? ?? 0) == 1,
       };
-      await client.from('source_products').upsert(payload, onConflict: 'user_id,source_code');
+      // صف واحد فاشل ما يوقفش «مصدري»: يتخطى ويفضل معلّق ويتعاد في دورة تانية
+      try {
+        await client.from('source_products').upsert(payload, onConflict: 'user_id,source_code');
+      } catch (e) {
+        logIt('MartIQ source_products row failed: $e');
+        if (SyncService.lastErrorDetail.isEmpty) await SyncService.rememberSyncError('source_products', e);
+        continue;
+      }
       await db.update('source_products', {'dirty': 0}, where: 'source_code = ?', whereArgs: ['${row['source_code']}']);
     }
   }
@@ -3355,7 +3377,7 @@ class ShopDb {
 
   /// مزامنة الباركودات: upsert على (user_id, barcode)، والقراءة على الدوام من المحلي.
   Future<void> syncProductBarcodes(dynamic client, String userId) async {
-    final dirtyRows = await db.query('product_barcodes', where: 'dirty = 1', limit: 300);
+    final dirtyRows = await db.query('product_barcodes', where: 'dirty = 1', limit: 50);
     for (final row in dirtyRows) {
       final payload = <String, dynamic>{
         'user_id': userId,
@@ -3364,7 +3386,13 @@ class ShopDb {
         'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
         'deleted': (row['deleted'] as int? ?? 0) == 1,
       };
-      await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
+      try {
+        await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
+      } catch (e) {
+        logIt('MartIQ barcode row failed: $e');
+        if (SyncService.lastErrorDetail.isEmpty) await SyncService.rememberSyncError('product_barcodes', e);
+        continue;
+      }
       await db.update('product_barcodes', {'dirty': 0}, where: 'barcode = ?', whereArgs: ['${row['barcode']}']);
     }
     // سحب بصفحات زي باقي الجداول: من غير range السيرفر بيقطع عند ١٠٠٠ صف
@@ -3605,7 +3633,7 @@ class ShopDb {
     };
   }
 
-  Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = 300}) {
+  Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = 50}) {
     // products مفتاحه code وملهاش عمود id خالص — الترتيب لازم يبقى على المفتاح الحقيقي
     final key = kSyncKeyColumn[table] ?? 'id';
     // الصفوف المحجوزة في sync_rejects مش بتترفع تاني لحد ما تتعاد يدوي،
@@ -6055,6 +6083,20 @@ class SyncService {
     } catch (_) {}
   }
 
+  /// تسجيل خطأ صف من برّه SyncService (رفع «مصدري» والباركود).
+  static Future<void> rememberSyncError(String where, Object e) => _rememberError(where, e);
+
+  /// وقت «آخر مزامنة»: بيتكتب بعد أي دورة تخلص، حتى لو جدول فشل.
+  static Future<void> _stampSyncLabel() async {
+    lastSyncLabel = DateFormat('HH:mm').format(DateTime.now());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(accountScopedKey('last_sync_label'), lastSyncLabel);
+    } catch (e) {
+      logIt('MartIQ sync label: $e');
+    }
+  }
+
   /// السيرفر بيرفض حذف بيعة لأن المرتجعات عليها أكتر من المبيعات الباقية، وبيرجع رسالة عربية واضحة
   static bool _isSaleHasReturnError(Object e) {
     final m = e is PostgrestException ? '${e.message}' : '$e';
@@ -6067,6 +6109,14 @@ class SyncService {
   static bool _isReturnWaitingForSale(Object e) {
     final m = '$e';
     return m.contains('مفيش بيعة') || m.contains('مينفعش يتسجل مرتجع') || m.contains('الكمية المرتجعة') || m.contains('من غير بيعة');
+  }
+
+  /// مهلة من الخادم على الطلب نفسه (statement timeout) — مش رفض للصف ومش قطع نت.
+  static bool _isServerTimeout(Object e) {
+    if (e is! PostgrestException) return false;
+    if ('${e.code ?? ''}'.trim() == '57014') return true;
+    final m = '${e.message}'.toLowerCase();
+    return m.contains('timeout') || m.contains('canceling statement');
   }
 
   static bool _isPermanentRowError(Object e) {
@@ -6459,8 +6509,9 @@ class SyncService {
         }
         for (final row in rows) {
           if (table == 'returns' && salesPending && '${row['kind']}' != 'purchase') {
+            // مردود البيع مستني مبيعته ترفع: الصف يتخطى (يفضل معلّق) وما يوقفش مردودات الشراء بعده
             logIt('MartIQ sync: sale return deferred until sales are uploaded');
-            break;
+            continue;
           }
           final payload = <String, dynamic>{
             'id': '${row['sync_id']}',
@@ -6587,6 +6638,12 @@ class SyncService {
               } catch (err) {
                 logIt('MartIQ sync: product id adopt failed: $err');
               }
+            } else if (_isServerTimeout(e)) {
+              // مهلة من الخادم على الصف نفسه (statement timeout): مش رفض ومش قطع نت —
+              // الصف يتخطى ويفضل معلّق، والجدول يكمل
+              logIt('MartIQ sync: server timeout on $table row, skipped for now');
+              if (lastErrorDetail.isEmpty) await _rememberError('push $table', e);
+              continue;
             } else if (isNetworkError(e)) {
               // النت قطع: الصف يفضل معلق (dirty) ويتعاد تلقائي في المزامنة الجاية
               logIt('MartIQ sync: network still down for $table, leaving rows pending');
@@ -6636,28 +6693,15 @@ class SyncService {
               logIt('MartIQ sync: server has no order_no column, sending without it');
               payload.remove('order_no');
               await client.from(table).upsert(payload);
-            } else if (_serverCode(e) == 'MQS01' && const ['sales', 'stock_moves', 'returns'].contains(table)) {
-              // السيرفر رفض الحركة: المخزون مش كفاية (أو الصنف مش موجود عنده)
-              logIt('MartIQ sync: MQS01 on $table');
-              await db.recordReject(table: table, row: row, serverCode: 'MQS01', message: _serverMessage(e));
-              final qty = numOf(row['qty']);
-              await db.db.transaction((txn) async {
-                if (table == 'sales') {
-                  await txn.update('sales', {'deleted': 1, 'rejected': 1, 'dirty': 0}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
-                  await txn.rawUpdate('UPDATE products SET quantity = quantity + ?, dirty = 1 WHERE code = ?', [qty, '${row['code']}']);
-                } else if (table == 'returns') {
-                  await txn.update('returns', {'deleted': 1, 'dirty': 0}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
-                  final undo = '${row['kind']}' == 'purchase' ? qty : -qty;
-                  await txn.rawUpdate('UPDATE products SET quantity = quantity + ?, dirty = 1 WHERE code = ?', [undo, '${row['code']}']);
-                } else {
-                  await txn.update('stock_moves', {'dirty': 0}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
-                }
-              });
-              showAppNotice(_serverMessage(e));
-              bumpDataRevision();
+            } else if (_serverCode(e) == 'MQS01') {
+              // السيرفر لسه ما شافش الصنف (أو المخزون مش كفاية عنده). ده مش رفض:
+              // الصف يفضل معلّق زي ما هو، بيتخطى في الدورة دي، ويتعاد لوحده لما الصنف يوصل.
+              // مفيش حجز، مفيش حذف من الجهاز، ومفيش أي رسالة للمستخدم.
+              logIt('MartIQ sync: MQS01 on $table, row kept pending');
+              if (lastErrorDetail.isEmpty) await _rememberError('push $table', e);
+              continue;
             } else if (_serverCode(e) == 'MQS02') {
               logIt('MartIQ sync: MQS02 on $table — app version too old');
-              showAppNotice('التطبيق يحتاج آخر نسخة ليحسب المخزون بشكل صحيح');
               failed.add(table);
               break;
             } else if (_serverCode(e) == 'MQS03' && !retried) {
@@ -6682,20 +6726,18 @@ class SyncService {
                   await txn.rawUpdate('UPDATE products SET quantity = quantity + ?, dirty = 1 WHERE code = ?', [undo, '${row['code']}']);
                 }
               });
-              showAppNotice(friendlyError(e));
               bumpDataRevision();
             } else if (table == 'returns' && _isReturnWaitingForSale(e)) {
               // السيرفر رفض المرتجع لأن البيعة بتاعته لسه ما وصلتش: مش عطل ومش حجز،
               // الصف بيفضل معلق وبيتعاد لوحده في المزامنة الجاية
               logIt('MartIQ sync: return waiting for its sale, deferred');
-              break;
+              continue;
             } else if (_isPermanentRowError(e)) {
               // السيرفر رفض الصف رفض نهائي (قيد/تحقق، مش مشكلة نت):
               // بيتحجز في sync_rejects وباقي الطابور بيكمل بدل ما يعلق للأبد
               logIt('MartIQ sync: permanent reject on $table (${_serverCode(e)})');
               await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e));
               // مفيش لمس لـ dirty: الصف بيفضل مش متزامن وظاهر، بس مش بيتعاد بشكل تلقائي
-              showAppNotice('يوجد سطر غير مقبول على الخادم، وتم حجزه واكتملت بقية البيانات. يمكنك إعادته من سجل المرفوض.');
             } else if (isAccessGateError(e)) {
               // بوابة الوصول: وقف الرفع، مفيش حجز، والصفوف تفضل dirty
               logIt('MartIQ sync: access_gate rejection on $table');
@@ -6707,7 +6749,10 @@ class SyncService {
               sessionGone = true;
               break;
             } else {
-              rethrow;
+              // خطأ غير مصنّف على الصف: يتخطى ويفضل معلّق، والجدول يكمل — صف واحد ما يوقفش الطابور
+              logIt('MartIQ sync: unclassified row error on $table: $e');
+              if (lastErrorDetail.isEmpty) await _rememberError('push $table', e);
+              continue;
             }
           }
           done.add('${row['sync_id']}');
@@ -6741,7 +6786,10 @@ class SyncService {
           final tries = (prefs.getInt(accountScopedKey('pending_full_pull_tries')) ?? 0) + 1;
           await prefs.setInt(accountScopedKey('pending_full_pull_tries'), tries);
           logIt('MartIQ sync: pending full pull failed (try $tries): ${failed.join(', ')}');
-          if (tries < 5) return 'لم تكتمل المزامنة، حاول بعد قليل';
+          if (tries < 5) {
+            await _stampSyncLabel();
+            return 'لم تكتمل المزامنة، حاول بعد قليل';
+          }
           logIt('MartIQ sync: giving up on the full pull, pushing anyway');
           await prefs.setBool(accountScopedKey('pending_full_pull'), false);
           await prefs.remove(accountScopedKey('pending_full_pull_tries'));
@@ -6788,8 +6836,7 @@ class SyncService {
         // العلامة القديمة العامة لسه بتتقرأ في _claimStockIfSafe (بتتأكد إن فيه سحب حصل)
         await prefs.setString(accountScopedKey('last_pull'), DateTime.now().toUtc().toIso8601String());
       }
-      lastSyncLabel = DateFormat('HH:mm').format(DateTime.now());
-      await prefs.setString(accountScopedKey('last_sync_label'), lastSyncLabel);
+      await _stampSyncLabel();
       // أي صف نزل من السحابة من غير رقم أوردر بياخد رقم قبل ما الصفحات تقرأ
       try {
         await ensureOrderNumbers(db.db);
@@ -6813,7 +6860,6 @@ class SyncService {
         if (lastErrorDetail.isEmpty) await _rememberError('source_products', e);
         if (!(prefs.getBool(accountScopedKey('src_sync_failed')) ?? false)) {
           await prefs.setBool(accountScopedKey('src_sync_failed'), true);
-          showAppNotice('تعذّرت مزامنة "مصدري". سيُعاد المحاولة تلقائيًا.');
         }
       }
       if (accessGone) {
@@ -6822,7 +6868,6 @@ class SyncService {
       }
       if (sessionGone) {
         logIt('MartIQ sync: session ended, asking for login');
-        showAppNotice('انتهت الجلسة، سجل الدخول مرة أخرى');
         return null;
       }
       if (failed.isNotEmpty) {
@@ -14733,3 +14778,4 @@ class _CalculatorPageState extends State<CalculatorPage> {
     );
   }
 }
+
