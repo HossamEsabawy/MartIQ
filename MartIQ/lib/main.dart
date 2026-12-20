@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.3';
+const appVersion = '3.3.4';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -1095,7 +1095,7 @@ const String kPinPrompt = 'اكتب رمز القفل';
 const String kPinChangedNotice = 'تم تغيير رمز القفل. اكتب الرمز الجديد.';
 /// النسخة المحلية مش موجودة: مفيش دخول قبل ما السيرفر يأكد الرمز.
 const String kPinConfirmTitle = 'تأكيد رمز القفل';
-const String kPinConfirmBody = 'لازم نتأكد من رمز القفل من حسابك قبل الدخول. اتصل بالإنترنت وجرّب تاني.';
+const String kPinConfirmBody = 'يجب التحقق من رمز القفل من حسابك قبل الدخول. اتصل بالإنترنت ثم أعد المحاولة.';
 const String kPinForgot = 'نسيت رمز القفل';
 
 class PinScreen extends StatefulWidget {
@@ -1173,7 +1173,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
         busy = false;
         if (!ok) {
           final w = PinLock.instance.waitLeftSec;
-          error = w > 0 ? 'رمز غلط. استنى ${w > 60 ? '${(w / 60).ceil()} دقيقة' : '$w ثانية'}' : 'رمز غلط، جرّب تاني';
+          error = w > 0 ? 'رمز غلط. استنى ${w > 60 ? '${(w / 60).ceil()} دقيقة' : '$w ثانية'}' : 'رمز غير صحيح، أعد المحاولة';
           current = '';
         }
       });
@@ -1184,7 +1184,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
     if (widget.mode == PinMode.create) {
       if (step == 'new') { setState(() { first = current; current = ''; step = 'confirm'; }); return; }
       if (step == 'confirm') {
-        if (current != first) { setState(() { error = 'الرمزين مش زي بعض'; current = ''; first = ''; step = 'new'; }); return; }
+        if (current != first) { setState(() { error = 'الرمزان غير متطابقين'; current = ''; first = ''; step = 'new'; }); return; }
         setState(() { step = 'password'; current = ''; });
         return;
       }
@@ -1204,7 +1204,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
       }
       if (step == 'new') { setState(() { first = current; current = ''; step = 'confirm'; }); return; }
       if (step == 'confirm') {
-        if (current != first) { setState(() { error = 'الرمزين مش زي بعض'; current = ''; first = ''; step = 'new'; }); return; }
+        if (current != first) { setState(() { error = 'الرمزان غير متطابقين'; current = ''; first = ''; step = 'new'; }); return; }
         setState(() { step = 'password'; current = ''; });
         return;
       }
@@ -1236,7 +1236,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
     if (!mounted) return;
     setState(() {
       busy = false;
-      error = PinLock.instance.needsServerConfirm ? 'مفيش اتصال. جرّب تاني.' : '';
+      error = PinLock.instance.needsServerConfirm ? 'لا يوجد اتصال. أعد المحاولة.' : '';
     });
     AccountStore.instance.bumpRevision();
   }
@@ -1500,7 +1500,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
       setState(() => error = 'الرمز ٦ أرقام');
       return;
     }
-    if (b != c) { setState(() => error = 'الرمزين مش زي بعض'); return; }
+    if (b != c) { setState(() => error = 'الرمزان غير متطابقين'); return; }
     if (pw.text.isEmpty) { setState(() => error = 'اكتب كلمة المرور للتأكيد'); return; }
     setState(() { busy = true; error = ''; });
     if (had) {
@@ -2266,7 +2266,7 @@ class _UnsyncedPageState extends State<UnsyncedPage> {
     await ShopDb.instance.retryQuarantined('${r['sync_id']}');
     SyncService.syncNow();
     await _load();
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('هنحاول ترفعها تاني')));
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('ستُعاد محاولة الرفع')));
   }
 
   Future<void> _drop(Map<String, Object?> r) async {
@@ -3468,7 +3468,7 @@ class ShopDb {
   Future<void> addExpense(String title, double amount, {String? dueDate}) async {
     _ensureWritable();
     ensureNotFrozen();
-    if (title.trim().isEmpty || !amount.isFinite || amount <= 0) throw Exception('أدخل وصف المصروف ومبلغ صحيح');
+    if (title.trim().isEmpty || !amount.isFinite || amount <= 0) throw Exception('أدخل وصف المصروف ومبلغًا صحيحًا');
     final now = DateTime.now().toIso8601String();
     await db.insert('expenses', {'title': title.trim(), 'amount': amount, 'due_date': dueDate, 'created_at': now, 'updated_at': now, 'sync_id': newUuid(), 'dirty': 1});
   }
@@ -3558,13 +3558,16 @@ class ShopDb {
   /// بيمسح كل صفوف كل الجداول (المخزون وحركاته والمبيعات والمشتريات والمردودات
   /// والمصروفات والعملاء والموردين والكتالوج وسجل الرفض) وبيرجع عدد اللي اتحذف،
   /// وبعدها بيتأكد إن كل جدول فاضي فعلًا — لو فيه صفوف باقية بيرمي خطأ بالمتبقي.
-  Future<Map<String, int>> wipeAllData() async {
+  Future<Map<String, int>> wipeAllData({void Function(int done, int total, String label)? onProgress}) async {
     ensureNotFrozen();
     final tables = <String>[...kSyncTables, 'source_products', 'sync_rejects'];
     final counts = <String, int>{};
+    var done = 0;
     await db.transaction((txn) async {
       for (final t in tables) {
         counts[t] = await txn.delete(t);
+        done++;
+        onProgress?.call(done, tables.length, t == 'sync_rejects' ? 'سجل الرفض' : (tableLabelAr[t] ?? 'البيانات'));
       }
     });
     final left = <String>[];
@@ -3860,7 +3863,7 @@ class ShopDb {
       counts[table] = got;
       if (got < v.length) short.add('$table ($got/${v.length})');
     }
-    if (short.isNotEmpty) throw Exception('الاستعادة ناقصة: الصفوف دي ما اتحفظتش كلها ${short.join('، ')}');
+    if (short.isNotEmpty) throw Exception('الاستعادة غير مكتملة: لم تُحفظ هذه الصفوف كلها ${short.join('، ')}');
     onProgress?.call(0.95);
     // عقد المخزون §10: بعد أي استرجاع لازم سحب كامل قبل أي رفع، وإلا رفعنا بيانات
     // قديمة على السحابة. بنعلم الطلب وبنمسح علامة آخر سحب، والمزامنة بتنفذه.
@@ -3952,7 +3955,7 @@ String? _rowValueError(String table, Map row, int index) {
     if (v is num) {
       final d = v.toDouble();
       if (!d.isFinite || d.abs() > 1e12) return 'الملف فيه رقم غير منطقي في $where.';
-      if (d < 0 && _kNonNegativeFields.contains('$table.$field')) return 'الملف فيه رقم سالب مش منطقي في $where.';
+      if (d < 0 && _kNonNegativeFields.contains('$table.$field')) return 'يحتوي الملف على رقم سالب غير منطقي في $where.';
       continue;
     }
     if (v is String) {
@@ -3963,11 +3966,11 @@ String? _rowValueError(String table, Map row, int index) {
       if ((field == 'created_at' || field == 'updated_at') && v.trim().isNotEmpty) {
         // تاريخ الحدث نفسه: مايعديش الخمس دقايق الجاية
         final t = DateTime.tryParse(v.trim());
-        if (t == null || t.year < 2000 || t.isAfter(tooLate)) return 'الملف فيه تاريخ مش منطقي في $where.';
+        if (t == null || t.year < 2000 || t.isAfter(tooLate)) return 'يحتوي الملف على تاريخ غير منطقي في $where.';
       } else if (field == 'due_date' && v.trim().isNotEmpty) {
         // تاريخ الاستحقاق بطبيعته في المستقبل: بنتحقق من شكله بس
         final t = DateTime.tryParse(v.trim());
-        if (t == null || t.year < 2000 || t.year > 2100) return 'الملف فيه تاريخ مش منطقي في $where.';
+        if (t == null || t.year < 2000 || t.year > 2100) return 'يحتوي الملف على تاريخ غير منطقي في $where.';
       }
       if (v.trim().isEmpty && _kRequiredFields.contains('$table.$field')) return 'الملف فيه بيانات ناقصة في $where.';
       continue;
@@ -3982,7 +3985,7 @@ String? backupValueError(Map<String, dynamic> data) {
   for (final table in kBackupTables) {
     final list = data[table];
     if (list is! List) continue;
-    if (list.length > kTableMaxRows) return 'الملف فيه صفوف أكتر من الحد المسموح في ${tableLabelAr(table)}.';
+    if (list.length > kTableMaxRows) return 'يحتوي الملف على صفوف أكثر من الحد المسموح في ${tableLabelAr(table)}.';
     for (var i = 0; i < list.length; i++) {
       final row = list[i];
       if (row is! Map) continue;
@@ -4539,7 +4542,7 @@ class AccountStore {
         return;
       }
       if (status == 400) throw Exception(message.isEmpty ? kGenericError : message);
-      if (status == 429 || status == 503) throw Exception(message.isEmpty ? 'حاول تاني بعد شوية' : message);
+      if (status == 429 || status == 503) throw Exception(message.isEmpty ? 'أعد المحاولة بعد قليل' : message);
       throw Exception(kGenericError);
     }
     account = await _repo.signUp(username: email.trim(), shopName: shopName.trim(), password: password);
@@ -4669,7 +4672,7 @@ class AccountStore {
       // 429: نبعد الزرار شوية. مدة الانتظار اللي السيرفر بيبعتها في هيدر مش بتوصل من SDK،
       // فبنستخدم دقيقة، والرسالة نفسها بتقول للمستخدم يستنى.
       if (e.status == 429) return AuthSendRefused(m.isEmpty ? 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى' : m, 60);
-      if (e.status == 503) return AuthSendRefused(m.isEmpty ? 'الخادم مشغول شوية دلوقتي، جرّب تاني بعد دقيقة' : m);
+      if (e.status == 503) return AuthSendRefused(m.isEmpty ? 'الخادم مشغول الآن، أعد المحاولة بعد دقيقة' : m);
       if (e.status == 400 || e.status == 405) {
         // مشكلة في التطبيق نفسه: مفيش شاشة كود، بنعرض السبب وبس
         return AuthSendRefused(m.isEmpty ? kGenericError : m);
@@ -4720,9 +4723,9 @@ class AccountStore {
       final d = e.details;
       final m = (d is Map) ? '${d['message'] ?? ''}'.trim() : '';
       final code = (d is Map) ? '${d['code'] ?? ''}'.trim() : '';
-      if (e.status == 401) throw AuthSendRefused(m.isEmpty ? 'الجلسة انتهت. اطلب كود استعادة جديد وحاول تاني.' : m, 0, 'invalid_session');
-      if (e.status == 429) throw AuthSendRefused(m.isEmpty ? 'الخادم مشغول شوية دلوقتي. جرّب تاني بعد دقيقة.' : m, 60, code);
-      if (e.status == 503) throw AuthSendRefused(m.isEmpty ? 'الخادم مشغول شوية دلوقتي. جرّب تاني بعد دقيقة.' : m, 0, code);
+      if (e.status == 401) throw AuthSendRefused(m.isEmpty ? 'انتهت الجلسة. اطلب كود استعادة جديدًا وأعد المحاولة.' : m, 0, 'invalid_session');
+      if (e.status == 429) throw AuthSendRefused(m.isEmpty ? 'الخادم مشغول الآن. أعد المحاولة بعد دقيقة.' : m, 60, code);
+      if (e.status == 503) throw AuthSendRefused(m.isEmpty ? 'الخادم مشغول الآن. أعد المحاولة بعد دقيقة.' : m, 0, code);
       throw AuthSendRefused(m.isEmpty ? kGenericError : m, 0, code);
     } catch (e) {
       throw AuthSendRefused(friendlyError(e));
@@ -6960,8 +6963,8 @@ String inviteBlockedMessage(String raw) {
   if (r.contains('revoked') || r.contains('revoke')) return 'تم إلغاء دعوة حسابك\nاضغط على الزر أدناه للحصول على كود جديد';
   if (r.contains('expired') || r.contains('expire')) return 'انتهت دعوة حسابك. اكتب كود دعوة جديد من المشرف لتعود إلى العمل بكل بياناتك.';
   // fail-closed: مفيش دعوة نشطة أو الحالة مش معروفة
-  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك محتاج كود دعوة نشط. اكتب كود دعوة من المشرف لتعود إلى العمل بكل بياناتك.';
-  if (r.contains('unknown')) return 'تعذر التحقق من كود الدعوة. اتصل بالإنترنت وافتح التطبيق تاني، أو اكتب كود دعوة جديد.';
+  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك يحتاج كود دعوة نشطًا. اكتب كود دعوة من المشرف لتعود إلى العمل بكل بياناتك.';
+  if (r.contains('unknown')) return 'تعذر التحقق من كود الدعوة. اتصل بالإنترنت وأعد فتح التطبيق، أو اكتب كود دعوة جديدًا.';
   if (raw.trim().isEmpty) return 'تم إيقاف الكود على حسابك. اكتب كود دعوة صالح من المشرف للمتابعة.';
   return inviteReasonArabic(raw);
 }
@@ -7129,7 +7132,7 @@ class _AdminPageState extends State<AdminPage> {
     loading = rows.isEmpty; // اللودينج بس أول تحميل فاضي بجد
     refreshTick.addListener(_onRefreshTick);
     load(); // تحديث في الخلفية من غير ما يغطي على اللي معروض
-    // لو فشل التحميل، بنحاول تاني لوحده أول ما النت يرجع
+    // لو فشل التحميل، بنأعد المحاولة لوحده أول ما النت يرجع
     _retry = Timer.periodic(const Duration(seconds: 30), (_) {
       if (error != null && !loading) load();
     });
@@ -7233,7 +7236,7 @@ class _AdminPageState extends State<AdminPage> {
   String get _cachedLabel {
     final at = DateTime.tryParse(cachedAt ?? '');
     if (at == null) return 'أنت تشاهد آخر نسخة محفوظة';
-    return 'بتشوف آخر نسخة محفوظة • ${DateFormat('dd/MM HH:mm').format(at.toLocal())}';
+    return 'تشاهد آخر نسخة محفوظة • ${DateFormat('dd/MM HH:mm').format(at.toLocal())}';
   }
 
   List<Map<String, dynamic>> get alive => rows.where((r) => !isDeleted(r)).toList();
@@ -7274,7 +7277,7 @@ class _AdminPageState extends State<AdminPage> {
   String _day(Object? v) { final d = _date(v); return d == null ? '-' : DateFormat('yyyy/MM/dd').format(d.toLocal()); }
   Future<void> _export() async {
     if (AccountStore.instance.inviteBlocked) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('انتهت صلاحية الكود — التصدير مقفول لحد ما تكتب كود جديد')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('انتهت صلاحية الكود — التصدير متوقف حتى تكتب كودًا جديدًا')));
       return;
     }
     try {
@@ -7969,9 +7972,9 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
 
   /// الفلاش: بنقرأ حالة الكاميرا بعد كل ضغطة، ولو مش مدعوم بنقول للمستخدم بدل ما الزرار يبان شغال وهو مش شغال.
   Future<void> _toggleTorch() async {
-    if (_camDown) { _msg('الكاميرا غير متاحة، فمفيش فلاش'); return; }
+    if (_camDown) { _msg('الكاميرا غير متاحة، لذا لا يوجد فلاش'); return; }
     try {
-      if (_c.value.torchState == TorchState.unavailable) { _msg('الكاميرا دي مش بتدعم الفلاش'); return; }
+      if (_c.value.torchState == TorchState.unavailable) { _msg('هذه الكاميرا لا تدعم الفلاش'); return; }
       await _c.toggleTorch();
       if (!mounted) return;
       setState(() => _torchOn = _c.value.torchState == TorchState.on);
@@ -8210,7 +8213,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     final msg = '${r['server_message'] ?? ''}'.trim();
     if (msg.isNotEmpty && !msg.toLowerCase().contains('exception')) return msg;
     switch ('${r['server_code'] ?? ''}') {
-      case 'MQS01': return 'المخزون على الخادم مش كفاية للحركة دي';
+      case 'MQS01': return 'المخزون على الخادم غير كافٍ لهذه الحركة';
       case 'LOCAL': return 'السطر ناقص بيانات ومحتاج يتسجل من جديد';
     }
     return 'الخادم رفض السطر';
@@ -8231,7 +8234,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     final n = await ShopDb.instance.retryQuarantined('${r['sync_id']}');
     await load();
     if (n > 0) SyncService.syncNow();
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(n > 0 ? 'رجعت للطابور، هتتحاول مع المزامنة' : 'السطر مش موجود خلاص')));
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(n > 0 ? 'أُعيدت إلى الطابور، وستُعاد المحاولة مع المزامنة' : 'السطر لم يعد موجودًا')));
   }
 
   Future<void> _remove(Map<String, Object?> r) async {
@@ -8240,7 +8243,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
       builder: (ctx) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
         backgroundColor: card,
         title: Text('حذف من القائمة؟', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: navy)),
-        content: Text('السطر ده مش هيتسجل خلاص، ومش هيتحسب في أي أرقام. هل تريد الحذف؟', style: TextStyle(fontSize: 12.5, color: navy, height: 1.6)),
+        content: Text('لن يُسجَّل هذا السطر بعد الآن، ولن يُحسب في أي أرقام. هل تريد الحذف؟', style: TextStyle(fontSize: 12.5, color: navy, height: 1.6)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('حذف', style: TextStyle(color: danger, fontWeight: FontWeight.w800))),
@@ -8260,7 +8263,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
       : !signedIn
         ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('سجّل الدخول الأول', style: TextStyle(fontSize: 14, color: muted, fontWeight: FontWeight.w700))))
         : rows.isEmpty
-        ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('مفيش حاجة مرفوضة', style: TextStyle(fontSize: 14, color: muted, fontWeight: FontWeight.w700))))
+        ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('لا توجد عمليات مرفوضة', style: TextStyle(fontSize: 14, color: muted, fontWeight: FontWeight.w700))))
         : ListView.builder(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, kFabClear),
             itemCount: rows.length,
@@ -8641,7 +8644,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
     final net = dayNetOf(sales: sales, returns: returns, avgByCode: avg, isToday: isToday, revenueOf: _revenue);
     final revenue = net.revenue;
     final profit = net.profit;
-    // أكتر منتج اتباع وأكتر منتج ربح — من مبيعات النهاردة بس
+    // الأكثر مبيعًا والأكثر ربحًا — من مبيعات النهاردة بس
     final soldQty = <String, double>{};
     final prodProfit = <String, double>{};
     for (final r in todaySales) {
@@ -8720,8 +8723,8 @@ class _HomeDashboardState extends State<HomeDashboard> {
           Container(width: 1, height: 34, color: line),
           Expanded(child: _todayStat('ربح البيع', '${money.format(profit)} $curSym')),
         ])),
-        _todayRow('أكتر منتج اتباع', topSold == null ? '—' : '$topSold • ${_qtyWord(soldQty[topSold] ?? 0)}'),
-        _todayRow('أكتر منتج ربح', topProfit == null ? '—' : '$topProfit • ${money.format(prodProfit[topProfit] ?? 0)} $curSym'),
+        _todayRow('الأكثر مبيعًا', topSold == null ? '—' : '$topSold • ${_qtyWord(soldQty[topSold] ?? 0)}'),
+        _todayRow('الأكثر ربحًا', topProfit == null ? '—' : '$topProfit • ${money.format(prodProfit[topProfit] ?? 0)} $curSym'),
         const SizedBox(height: 4),
       ])),
     ]));
@@ -8984,7 +8987,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _refreshLocalUnread();
     _loadName();
     _loadNotifications();
-    // النت بيرجع في أي وقت: بنحاول تاني من غير ما نقفل التطبيق
+    // النت بيرجع في أي وقت: بنأعد المحاولة من غير ما نقفل التطبيق
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
   }
 
@@ -9088,7 +9091,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       backgroundColor: card,
       titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
       contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
-      title: const Text('المزامنة محتاجة محاولة تانية'),
+      title: const Text('المزامنة تحتاج محاولة أخرى'),
       content: Text(friendly, style: const TextStyle(fontSize: 13.5, height: 1.7)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
@@ -9191,7 +9194,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     if (!mounted) return;
     // الصلاحية منتهية: مفيش نسخة احتياطية تخرج من الجهاز
     if (AccountStore.instance.inviteBlocked) {
-      _msg('انتهت صلاحية الكود — النسخة الاحتياطية مقفولة لحد ما تكتب كود جديد');
+      _msg('انتهت صلاحية الكود — النسخة الاحتياطية متوقفة حتى تكتب كودًا جديدًا');
       return;
     }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -9400,7 +9403,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           _sideCard(Icons.lock_outline_rounded, 'رمز القفل', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => PinScreen(mode: PinLock.instance.hasPin ? PinMode.change : PinMode.create))); }, subtitle: 'تغيير رمز قفل الحساب'),
           _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
           if (SyncService.lastErrorDetail.isNotEmpty)
-            _sideCard(Icons.error_outline, 'المزامنة محتاجة محاولة تانية', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
+            _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
           _sideCard(Icons.logout, 'تسجيل الخروج', () async { Navigator.pop(context); if (await _confirmSignOut()) { await widget.onSignOut?.call(); } }),
         ])),
@@ -9654,7 +9657,7 @@ class _ManagementPageState extends State<ManagementPage> {
     try {
       final value = double.tryParse(amount.text.trim());
       if (name.text.trim().isEmpty) throw Exception('اكتب الاسم');
-      if (value == null || value < 0) throw Exception('اكتب مبلغ صحيح');
+      if (value == null || value < 0) throw Exception('اكتب مبلغًا صحيحًا');
       await ShopDb.instance.addParty(table, name: name.text, amount: value, dueDate: _normalizeDate(date.text));
       name.clear(); amount.clear(); date.clear();
       await _load();
@@ -9671,7 +9674,7 @@ class _ManagementPageState extends State<ManagementPage> {
       titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
       contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.6),
       title: Text(table == 'customers' ? 'حذف عميل' : 'حذف مورد'),
-      content: Text(label.isEmpty ? 'متأكد إنك عايز تحذف؟' : 'متأكد إنك عايز تحذف «$label»؟'),
+      content: Text(label.isEmpty ? 'هل تريد الحذف؟' : 'هل تريد حذف «$label»؟'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('حذف')),
@@ -9709,7 +9712,7 @@ class _ManagementPageState extends State<ManagementPage> {
         await ShopDb.instance.deleteExpense(id);
       }
       await _load();
-      _msg(table == 'returns' ? 'اتمسح المردود ورجعت الكمية زي ما كانت' : 'اتمسح المصروف');
+      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'اتمسح المصروف');
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ delete row $table: $e');
@@ -10083,7 +10086,7 @@ class _ManagementPageState extends State<ManagementPage> {
     }
     if (!mounted) return;
     if (code.isEmpty) {
-      _msg('الباركود $raw مش مسجّل — سجّله من تبويب «كود المنتج»');
+      _msg('الباركود $raw غير مسجَّل — سجّله من تبويب «كود المنتج»');
       return;
     }
     setState(() {
@@ -10478,7 +10481,7 @@ class _TodaySummaryPanelState extends State<TodaySummaryPanel> {
           Icon(Icons.info_outline, size: 17, color: muted),
           const SizedBox(width: 8),
           Expanded(child: Text('لا توجد مبيعات اليوم', style: TextStyle(color: muted, fontSize: 12.5))),
-          TextButton(onPressed: _load, child: const Text('حاول تاني', style: TextStyle(fontSize: 12))),
+          TextButton(onPressed: _load, child: const Text('أعد المحاولة', style: TextStyle(fontSize: 12))),
         ]))
         else ...[
           _kvRow('عدد عمليات البيع', '${s?['count'] ?? 0}'),
@@ -10592,7 +10595,7 @@ const List<String> kAboutFeatures = [
   'تنظيم عمليات البيع والشراء.',
   'متابعة حركة المخزون.',
 ];
-const String kVision = 'أن نجعل إدارة المحلات التجارية أكثر سهولة وتنظيم، ونوفر أدوات إدارية عملية تساعد المشاريع الصغيرة على التطور والنمو.';
+const String kVision = 'أن نجعل إدارة المحلات التجارية أكثر سهولة وتنظيمًا، ونوفر أدوات إدارية عملية تساعد المشاريع الصغيرة على التطور والنمو.';
 const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
@@ -10603,28 +10606,28 @@ const Map<String, List<String>> kReleaseNotes = {
   ],
   '3.1.19': [
     'مسح الباركود بالكاميرا في البيع، وفي إضافة صنف، وفي صفحة كود المنتج، وفي بحث المخزون.',
-    'الباركود الواحد بيتسجل مع الصنف، والصنف الواحد ممكن يكون له أكثر من باركود.',
-    'لو الباركود مستخدم لصنف تاني بيظهر تنبيه، والتغيير بيحصل بموافقتك.',
-    'جدول الباركودات بيتزامن مع حسابك ويشتغل دون إنترنت على كل الأجهزة.',
+    'الباركود الواحد يُسجَّل مع الصنف، والصنف الواحد يمكن أن يكون له أكثر من باركود.',
+    'إذا كان الباركود مستخدمًا لصنف آخر يظهر تنبيه، ويتم التغيير بموافقتك.',
+    'جدول الباركودات يتزامن مع حسابك ويعمل دون إنترنت على كل الأجهزة.',
   ],
   '3.1.18': [
     'إصلاح خصم المخزون مرتين عند استرجاع عملية، وإصلاح تعارض الكميات بين الأجهزة.',
     'إصلاح توقف المخزون عن الظهور بعد خمس جلسات، ورجوع السطور المحذوفة.',
-    'كارت الجهاز بقى واحد لكل جهاز، و«الجهاز الحالي» بيظهر مرة واحدة.',
-    'الآلة الحاسبة بتفتح بنفس مظهر التطبيق من أول مرة، والأرقام بترتيبها الصحيح من اليمين لليسار.',
-    '«آخر نشاط» في شاشة مدير الحسابات بقى بيتحدث مع كل فتح للتطبيق.',
+    'بطاقة الجهاز أصبحت واحدة لكل جهاز، و«الجهاز الحالي» يظهر مرة واحدة.',
+    'الآلة الحاسبة تفتح بمظهر التطبيق نفسه من أول مرة، والأرقام بترتيبها الصحيح من اليمين إلى اليسار.',
+    '«آخر نشاط» في شاشة مدير الحسابات أصبح يتحدث مع كل فتح للتطبيق.',
     'تحسين نصوص شاشة عمليات المزامنة، وعلامة ✓ في خانة كود الجهاز.',
   ],
   '3.1.15': [
-    'رقم الأوردر الجديد بيبدأ بكود الجهاز، مثل AB-10001، وتقدر تغيّر الكود من إعدادات الحساب.',
+    'رقم الأوردر الجديد يبدأ بكود الجهاز، مثل AB-10001، ويمكنك تغيير الكود من إعدادات الحساب.',
     'مزامنة تلقائية في الخلفية أربع مرات في اليوم: ١٢ ص، ٦ ص، ١٢ م، ٦ م.',
-    'شاشة «عمليات لم تتزامن» بتعرض أي عملية اترفضت مع إعادة المحاولة.',
+    'شاشة «عمليات لم تتزامن» تعرض أي عملية رُفضت مع إعادة المحاولة.',
     'شاشة «الأجهزة النشطة» بتعرض أجهزتك وآخر ظهور لكل جهاز.',
-    'صلاحية الكود بقت بتتحقق على الخادم كمان، مش على الجهاز بس.',
-    'لقطة التطبيقات الحديثة مقفولة، والتطبيق بيفتح على شاشة القفل.',
+    'صلاحية الكود أصبحت تُتحقق على الخادم أيضًا، وليس على الجهاز فقط.',
+    'لقطة التطبيقات الحديثة مقفولة، والتطبيق يفتح على شاشة القفل.',
   ],
   '3.1.14': [
-    'صلاحية كود الدعوة بقت بتتحسب بالساعة من تاريخ التفعيل، والتطبيق بيوقف بعدها لحد ما يتفعّل كود جديد.',
+    'صلاحية كود الدعوة أصبحت تُحسب بالساعة من تاريخ التفعيل، ويتوقف التطبيق بعدها حتى يُفعَّل كود جديد.',
   ],
   '3.1.13': [
     'تم إصلاح منع تصوير الشاشة؛ أصبح يعمل وقت القفل فقط.',
@@ -10632,7 +10635,7 @@ const Map<String, List<String>> kReleaseNotes = {
   '3.1.12': [
     'تم تبسيط كارت ربح البيع اليوم وإزالة السطر الصغير منه.',
     'كروت الرئيسية الثلاثة أصبحت بنفس الارتفاع والمحاذاة.',
-    'السحب بين الصفحات بقى يقف عند أول صفحة وآخر صفحة.',
+    'السحب بين الصفحات أصبح يقف عند أول صفحة وآخر صفحة.',
   ],
   '3.1.11': [
     'تم إصلاح اسم «إيقاف رمز القفل» في كل الشاشات.',
@@ -10858,7 +10861,7 @@ class SetupPage extends StatelessWidget {
       Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('خطوة واحدة في Supabase', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5)),
         SizedBox(height: 8),
-        Text('افتح Supabase ← SQL Editor ← New query، والصق النص أدناه، واضغط Run. بعد ذلك أغلق التطبيق من التطبيقات الحديثة وافتحه مرة أخرى.', style: TextStyle(fontSize: 12.5, height: 1.6, color: navy)),
+        Text('افتح Supabase ← SQL Editor ← New query، والصق النص أدناه، واضغط Run. بعد ذلك أغلق التطبيق من التطبيقات الحديثة وأعد فتحه.', style: TextStyle(fontSize: 12.5, height: 1.6, color: navy)),
         SizedBox(height: 12),
         Container(padding: EdgeInsets.all(10), decoration: BoxDecoration(color: fieldBg, borderRadius: BorderRadius.circular(10)), child: SelectableText(setupSql, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 10.5, height: 1.5, fontFamily: 'monospace'))),
         SizedBox(height: 10),
@@ -11158,7 +11161,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               if (at != null) Text(DateFormat('yyyy/MM/dd HH:mm').format(at.toLocal()), style: TextStyle(fontSize: 11, color: muted)),
             ]),
             const SizedBox(height: 6),
-            Text(q <= 0 ? '«${a['name']}» خلص خالص. لازم تجيب منه تاني.' : 'المتبقي ${money.format(q)} من «${a['name']}». اطلب منه قبل ما يخلص.', style: TextStyle(fontSize: 13, height: 1.5, color: navy)),
+            Text(q <= 0 ? '«${a['name']}» نفد تمامًا. يجب توريده من جديد.' : 'المتبقي ${money.format(q)} من «${a['name']}». اطلب المزيد قبل أن ينفد.', style: TextStyle(fontSize: 13, height: 1.5, color: navy)),
           ])));
         }),
         if (error != null) Padding(padding: EdgeInsets.only(bottom: 10), child: Container(padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10), decoration: BoxDecoration(color: danger.withValues(alpha: .1), borderRadius: BorderRadius.circular(10)), child: Text(error!, style: TextStyle(fontSize: 12.5, color: navy)))),
@@ -11188,6 +11191,14 @@ class _WipeDataPageState extends State<WipeDataPage> {
   bool busy = false;
   bool done = false;
   String? error;
+  int _step = 0;
+  int _total = 0;
+  String _stepLabel = '';
+  double get _ratio => _total <= 0 ? 0 : (_step / _total).clamp(0.0, 1.0).toDouble();
+  void _setStep(int step, String label) {
+    if (!mounted) return;
+    setState(() { _step = step; _stepLabel = label; });
+  }
   /// جداول لسه فيها صفوف على السيرفر بعد الحذف (تحت حسابات تانية) — بتظهر كملاحظة، مش كمنع
   List<String>? cloudNote;
 
@@ -11197,7 +11208,14 @@ class _WipeDataPageState extends State<WipeDataPage> {
 
   Future<void> _wipe() async {
     if (!_canDelete) return;
-    setState(() { busy = true; error = null; });
+    // خطوات التقدّم الحقيقية: مسح كل جدول محلي + حذف السحابة + التحقق من كل جدول سحابي
+    setState(() {
+      busy = true;
+      error = null;
+      _step = 0;
+      _total = kSyncTables.length + 2 + 1 + kSyncTables.length;
+      _stepLabel = 'جارٍ التحقق من كلمة المرور…';
+    });
     // كلمة المرور بتتحقق من السيرفر الأول — مفيش حذف بكلمة غلط
     try {
       final email = Supabase.instance.client.auth.currentUser?.email ?? '';
@@ -11209,7 +11227,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
         setState(() {
           busy = false;
           error = '$e'.contains('no session')
-            ? 'لازم تكون مسجل دخول بالإنترنت عشان تأكد كلمة المرور. لم يحذف شيء.'
+            ? 'يجب أن تكون مسجلًا للدخول عبر الإنترنت لتأكيد كلمة المرور. لم يُحذف شيء.'
             : 'كلمة المرور غير صحيحة، ولم يحذف شيء.';
         });
       }
@@ -11222,8 +11240,11 @@ class _WipeDataPageState extends State<WipeDataPage> {
     await SyncService.waitIdle();
     // ١) امسح الجهاز الأول: الجداول والطابور وعلامات المزامنة.
     // كده مفيش أي صف محلي ممكن يترفع تاني بعد المسح.
+    _setStep(0, 'جارٍ مسح بيانات الجهاز…');
     try {
-      final wiped = await ShopDb.instance.wipeAllData();
+      final wiped = await ShopDb.instance.wipeAllData(onProgress: (done, total, label) {
+        _setStep(done, 'جارٍ مسح $label');
+      });
       await ShopDb.instance.clearSyncMarkers();
       AccountStore.instance.bumpRevision();
       bumpDataRevision();
@@ -11241,6 +11262,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
       return;
     }
     // ٢) بعد ما الجهاز بقى فاضي: امسح السحابة
+    _setStep(kSyncTables.length + 2, 'جارٍ حذف نسخة السحابة…');
     try {
       if (!cloudReady) throw Exception('offline');
       await Supabase.instance.client.rpc('profiles_delete_my_data').timeout(const Duration(seconds: 25));
@@ -11263,10 +11285,14 @@ class _WipeDataPageState extends State<WipeDataPage> {
     }
     // ٣) تأكيد أخير على السحابة: بنعدّ نفس جداول البيانات اللي الحذف بيمسحها وبس.
     final cloudLeft = <String>[];
+    var verified = kSyncTables.length + 2 + 1;
     try {
       for (final tb in kSyncTables) {
+        _setStep(verified, 'جارٍ التحقق من ${tableLabelAr[tb] ?? 'البيانات'}');
         final res = await Supabase.instance.client.from(tb).select('id').limit(1).timeout(const Duration(seconds: 12));
         if ((res as List).isNotEmpty) cloudLeft.add(tb);
+        verified++;
+        _setStep(verified, 'جارٍ التحقق من ${tableLabelAr[tb] ?? 'البيانات'}');
       }
     } catch (e) {
       logIt('MartIQ wipe cloud check: $e');
@@ -11274,7 +11300,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
     logIt('MartIQ wipe cloud leftover: ${cloudLeft.join(",")}');
     // ٤) ابدأ مزامنة نضيفة من غير أي طابور قديم
     SyncService.paused = false;
-    if (mounted) setState(() { busy = false; done = true; cloudNote = cloudLeft.isEmpty ? null : cloudLeft; });
+    if (mounted) setState(() { _step = _total; _stepLabel = 'اكتمل الحذف'; busy = false; done = true; cloudNote = cloudLeft.isEmpty ? null : cloudLeft; });
   }
 
   Widget _bullet(String t) => Padding(
@@ -11304,6 +11330,19 @@ class _WipeDataPageState extends State<WipeDataPage> {
             const SizedBox(height: 16),
             FilledButton(onPressed: () => Navigator.pop(context), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)), child: const Text('تمام')),
           ]))),
+        ] else if (busy) ...[
+          Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.fromLTRB(18, 24, 18, 20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Center(child: SizedBox(width: 136, height: 136, child: Stack(alignment: Alignment.center, children: [
+              SizedBox(width: 136, height: 136, child: CircularProgressIndicator(value: _ratio, strokeWidth: 10, backgroundColor: line, valueColor: AlwaysStoppedAnimation<Color>(brandFill))),
+              Text('${(_ratio * 100).round()}٪', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, color: navy)),
+            ]))),
+            const SizedBox(height: 18),
+            Text(_stepLabel, textAlign: TextAlign.center, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: navy)),
+            const SizedBox(height: 6),
+            Text('$_step من $_total خطوة', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: muted)),
+            const SizedBox(height: 16),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11), decoration: BoxDecoration(color: brandFill.withValues(alpha: .09), borderRadius: BorderRadius.circular(10)), child: Text('لا يمكن إلغاء الحذف. تستمر العملية حتى ١٠٠٪ — أبقِ التطبيق مفتوحًا.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, height: 1.6, color: navy))),
+          ]))),
         ] else ...[
           Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: danger.withValues(alpha: .45))), child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [Icon(Icons.warning_amber_rounded, color: danger, size: 22), const SizedBox(width: 8), Expanded(child: Text('لا يمكن التراجع عن هذه الخطوة', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: danger)))]),
@@ -11317,13 +11356,13 @@ class _WipeDataPageState extends State<WipeDataPage> {
             _bullet('حسابات العملاء والموردين'),
             _bullet('تقارير المحل'),
             const SizedBox(height: 6),
-            Text('الحساب نفسه بيفضل زي ما هو، وتقدر تبدأ من جديد. الحذف بيتم من الجهاز ومن السحابة.', style: TextStyle(fontSize: 12.5, height: 1.7, color: muted)),
+            Text('الحساب نفسه يبقى كما هو، ويمكنك البدء من جديد. يتم الحذف من الجهاز ومن السحابة.', style: TextStyle(fontSize: 12.5, height: 1.7, color: muted)),
           ]))),
           const SizedBox(height: 12),
           Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('للتأكيد اكتب كلمة المرور الخاصة بحسابك', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: navy)),
             const SizedBox(height: 4),
-            Text('الحساب مش بيتحذف، البيانات بس.', style: TextStyle(fontSize: 12, height: 1.6, color: muted)),
+            Text('لا يُحذف الحساب، بل البيانات فقط.', style: TextStyle(fontSize: 12, height: 1.6, color: muted)),
             const SizedBox(height: 10),
             TextField(controller: pass, obscureText: true, enabled: !busy, textInputAction: TextInputAction.done, onChanged: (_) => setState(() {}), decoration: const InputDecoration(hintText: 'كلمة المرور', prefixIcon: Icon(Icons.lock_outline))),
             const SizedBox(height: 14),
@@ -11443,7 +11482,7 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
         setState(() {
           busy = false; progress = 1; status = 'تم';
           final parts = total.entries.where((e) => e.value > 0).map((e) => '${_arTable(e.key)}: ${e.value}').toList();
-          result = parts.isEmpty ? 'مفيش صفوف جديدة' : 'تم تنزيل ${months.length} ملف · ${parts.join(' · ')}';
+          result = parts.isEmpty ? 'لا توجد صفوف جديدة' : 'تم تنزيل ${months.length} ملف · ${parts.join(' · ')}';
         });
       }
     } catch (e) {
@@ -11467,9 +11506,9 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
       if (!loading && error.isNotEmpty) Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(error, style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
         const SizedBox(height: 10),
-        FilledButton(onPressed: _load, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('حاول تاني')),
+        FilledButton(onPressed: _load, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('أعد المحاولة')),
       ]))),
-      if (!loading && error.isEmpty && months.isEmpty) Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(14), child: Text('مفيش ملفات أرشيف على حسابك لحد الآن.', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)))),
+      if (!loading && error.isEmpty && months.isEmpty) Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(14), child: Text('لا توجد ملفات أرشيف على حسابك حتى الآن.', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)))),
       if (!loading && months.isNotEmpty) Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('متاح ${months.length} ملف', style: TextStyle(color: navy, fontSize: 14.5, fontWeight: FontWeight.w800)),
         const SizedBox(height: 6),
@@ -11486,7 +11525,7 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
         ])),
       ]))),
       const SizedBox(height: 12),
-      Text('الأرشيف بيحتوي الشهور الأقدم من ٩٠ يوم. بياناتك الحالية على الجهاز مش بتتأثر، والصفوف المكررة بتتحدث مش بتتكرر.', style: TextStyle(color: muted, fontSize: 11.5, height: 1.7)),
+      Text('يحتوي الأرشيف على الأشهر الأقدم من ٩٠ يومًا. بياناتك الحالية على الجهاز لا تتأثر، والصفوف المكررة تُحدَّث ولا تتكرر.', style: TextStyle(color: muted, fontSize: 11.5, height: 1.7)),
     ]),
   ));
 }
@@ -11569,7 +11608,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
   Future<void> _run() async {
     if (busy) return;
     if (AccountStore.instance.inviteBlocked) {
-      setState(() => error = 'انتهت صلاحية الكود — العملية مقفولة لحد ما تكتب كود جديد');
+      setState(() => error = 'انتهت صلاحية الكود — العملية متوقفة حتى تكتب كودًا جديدًا');
       return;
     }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -11577,7 +11616,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
       contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.6),
       title: const Text('تأكيد التنظيف'),
-      content: Text('هيتم حذف $products صنف و$moves حركة مخزون. هيتعمل نسخة احتياطية كاملة الأول. متأكد؟'),
+      content: Text('سيُحذف $products صنف و$moves حركة مخزون. ستُعمل نسخة احتياطية كاملة أولًا. هل تريد المتابعة؟'),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')), FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('نفّذ'))],
     ));
     if (ok != true) return;
@@ -11609,7 +11648,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       });
     } catch (e) {
       logIt('MartIQ cleanup delete: $e');
-      if (mounted) setState(() { busy = false; error = 'النسخة الاحتياطية اتعملت، لكن الحذف ما اكتملش. حاول مرة أخرى.'; });
+      if (mounted) setState(() { busy = false; error = 'تم إنشاء النسخة الاحتياطية، لكن الحذف لم يكتمل. أعد المحاولة.'; });
     }
   }
 
@@ -11624,7 +11663,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
         const SizedBox(height: 8),
         Text('تم التنظيف', textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text('اتحذف $doneProducts صنف و$doneMoves حركة مخزون. من دلوقتي كل الأكواد ٤ أرقام.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text('تم حذف $doneProducts صنف و$doneMoves حركة مخزون. من الآن كل الأكواد ٤ أرقام.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         const SizedBox(height: 10),
         Text('النسخة الاحتياطية: $backupName', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: muted)),
         const SizedBox(height: 12),
@@ -11632,13 +11671,13 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       ]))),
       if (!loading && !done) ...[
         Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('اللي هيحصل', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: navy)),
+          Text('ما سيحدث', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: navy)),
           const SizedBox(height: 10),
-          _line('• يتعمل نسخة احتياطية كاملة الأول، ولو ما اتعملتش الحذف مش هيكمل.'),
-          _line('• تتحذف الأصناف اللي كودها مش ٤ أرقام، ومعاها حركات المخزون بتاعتها.'),
-          _line('• الحذف بيتم من الجهاز ومن السحابة، ومش بترجع تاني.'),
-          _line('• المبيعات والمردودات مش بتتأثر — أرقامها محفوظة زي ما هي.'),
-          _line('• بعد كده كل خانات الكود تقبل ٤ أرقام بس.'),
+          _line('• تُعمل نسخة احتياطية كاملة أولًا، وإن لم تُعمل فلن يكتمل الحذف.'),
+          _line('• تُحذف الأصناف التي كودها ليس ٤ أرقام، ومعها حركات المخزون الخاصة بها.'),
+          _line('• يتم الحذف من الجهاز ومن السحابة، ولا يمكن التراجع عنه.'),
+          _line('• المبيعات والمردودات لا تتأثر — أرقامها محفوظة كما هي.'),
+          _line('• بعد ذلك كل خانات الكود تقبل ٤ أرقام فقط.'),
           const SizedBox(height: 10),
           Text('أصناف: $products · حركات مخزون: $moves', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: danger)),
         ]))),
@@ -11760,7 +11799,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
           Text('تغيير العملة', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: navy)),
         ]),
         const SizedBox(height: 8),
-        Text('تغيير رمز العملة في الشاشات فقط. الأرقام والبيانات ما بتتغيرش.', style: TextStyle(fontSize: 11, color: muted, height: 1.5)),
+        Text('تغيير رمز العملة في الشاشات فقط. الأرقام والبيانات لا تتغير.', style: TextStyle(fontSize: 11, color: muted, height: 1.5)),
         const SizedBox(height: 10),
         ValueListenableBuilder<String>(
           valueListenable: currencySymbol,
@@ -11845,7 +11884,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         await widget.onSignOut();
         if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
       } else if (mounted) {
-        _ok('تم إنهاء الجلسات التانية');
+        _ok('تم إنهاء الجلسات الأخرى');
       }
     } catch (e) {
       logIt('MartIQ sessions: $e');
@@ -12103,7 +12142,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           const SizedBox(height: 8),
           TextField(controller: pass, obscureText: true, maxLength: 16, decoration: _acctDeco('كلمة المرور الجديدة').copyWith(counterText: '')),
           const SizedBox(height: 8),
-          TextField(controller: pass2, obscureText: true, maxLength: 16, decoration: _acctDeco('كلمة المرور الجديدة مرة كمان').copyWith(counterText: '')),
+          TextField(controller: pass2, obscureText: true, maxLength: 16, decoration: _acctDeco('كلمة المرور الجديدة مرة أخرى').copyWith(counterText: '')),
           const SizedBox(height: 10),
           SizedBox(width: double.infinity, child: FilledButton(onPressed: busyPass ? null : _changePassword, style: FilledButton.styleFrom(backgroundColor: _acctButtonFill, foregroundColor: onBrand, minimumSize: const Size(0, 46), disabledBackgroundColor: _acctButtonFill.withValues(alpha: .55), disabledForegroundColor: onBrand), child: const Text('تغيير كلمة المرور', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
           _noteBox('password'),
@@ -12315,7 +12354,7 @@ class _StockPageState extends State<StockPage> {
           title: const Text('الكود محجوز'),
           content: Text('الكود ${srcCode.text.trim()} محجوز لـ «$ownerName». أول كود فاضي $free — تحب تستخدمه؟'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('أكتب كود تاني')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('اكتب كودًا آخر')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
           ],
         ));
@@ -12342,7 +12381,7 @@ class _StockPageState extends State<StockPage> {
       titleTextStyle: TextStyle(color: navy, fontSize: 16, fontWeight: FontWeight.w800),
       contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.6),
       title: const Text('مسح كود المصدر'),
-      content: Text(label.isEmpty ? 'متأكد إنك عايز تمسح كود المصدر؟' : 'متأكد إنك عايز تمسح كود المصدر بتاع «$label»؟'),
+      content: Text(label.isEmpty ? 'هل تريد مسح كود المصدر؟' : 'هل تريد مسح كود المصدر الخاص بـ«$label»؟'),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')), FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('امسح'))],
     ));
     if (ok != true) return;
@@ -12965,7 +13004,7 @@ class _InventoryPageState extends State<InventoryPage> {
             title: const Text('الكود محجوز'),
             content: Text('الكود $typedCode محجوز لـ «${same.first['name']}». أول كود فاضي $free — تحب تستخدمه؟'),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('أكتب كود تاني')),
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('اكتب كودًا آخر')),
               FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
             ],
           ));
@@ -13318,7 +13357,7 @@ class _InventoryPageState extends State<InventoryPage> {
     }
     // باركود جديد تمامًا: شاشة المخزون هي اللي بتولّد له كود رباعي وتفتح تاب «كود المنتج»
     if (widget.onNewBarcode == null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 3), content: Text('الباركود $b مش متسجل — سجّله من تبويب «كود المنتج»')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 3), content: Text('الباركود $b غير مسجَّل — سجّله من تبويب «كود المنتج»')));
       return;
     }
     await widget.onNewBarcode!(b);
@@ -14581,9 +14620,9 @@ class _ReportViewPageState extends State<ReportViewPage> {
         out.add(_para('كل الأصناف لديك تم بيعها خلال الشهر.'));
       } else {
         for (final p in idle) {
-          out.add(_para('• ${p['name']} — عندك ${money.format(numOf(p['quantity']))} ومفيش عليها مبيعات'));
+          out.add(_para('• ${p['name']} — عندك ${money.format(numOf(p['quantity']))} ولا توجد عليها مبيعات'));
         }
-        out.add(_para('يمكنك عمل عرض عليها أو تخفيض سعرها قليل لتنشط حركتها.'));
+        out.add(_para('يمكنك عمل عرض عليها أو تخفيض سعرها قليلًا لتنشط حركتها.'));
       }
       out.add(_para('هذه النصائح مبنية على مبيعاتك ومخزونك، وليست أرقام تقديرية.'));
     }
