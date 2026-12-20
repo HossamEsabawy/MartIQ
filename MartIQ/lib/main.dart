@@ -1092,7 +1092,7 @@ final ValueNotifier<bool> pinRecoveryOpen = ValueNotifier<bool>(false);
 /// كلام شاشة القفل. مكان واحد عشان أي تعديل في الصياغة يبقى سطر واحد.
 const String kPinPrompt = 'اكتب رمز القفل';
 /// القفل اتغيّر من جهاز تاني: الجهاز ده بيطلب الرمز الجديد.
-const String kPinChangedNotice = 'تم تغيير رمز القفل من جهاز آخر. اكتب الرمز الجديد.';
+const String kPinChangedNotice = 'تم تغيير رمز القفل. اكتب الرمز الجديد.';
 /// النسخة المحلية مش موجودة: مفيش دخول قبل ما السيرفر يأكد الرمز.
 const String kPinConfirmTitle = 'تأكيد رمز القفل';
 const String kPinConfirmBody = 'لازم نتأكد من رمز القفل من حسابك قبل الدخول. اتصل بالإنترنت وجرّب تاني.';
@@ -10528,7 +10528,6 @@ const List<String> kAboutFeatures = [
   'البحث عن المنتجات بالاسم أو الباركود.',
   'تنظيم عمليات البيع والشراء.',
   'متابعة حركة المخزون.',
-  'الوصول إلى بيانات المتجر من أكثر من جهاز.',
 ];
 const String kVision = 'أن نجعل إدارة المحلات التجارية أكثر سهولة وتنظيم، ونوفر أدوات إدارية عملية تساعد المشاريع الصغيرة على التطور والنمو.';
 const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
@@ -11282,98 +11281,6 @@ class _WipeDataPageState extends State<WipeDataPage> {
 
 /// «الإعدادات» بقت مدخل لثلاث صفحات: الحساب، النسخ الاحتياطي، مظهر التطبيق.
 /// كود الجهاز: حرفان لاتين كبيران بيبدا بيهم رقم الأوردر الجديد (AB-10001).
-class DeviceTagPage extends StatefulWidget {
-  const DeviceTagPage({super.key});
-  @override State<DeviceTagPage> createState() => _DeviceTagPageState();
-}
-
-class _DeviceTagPageState extends State<DeviceTagPage> {
-  final _c = TextEditingController();
-  bool loading = true;
-  bool busy = false;
-  String current = '';
-  String error = '';
-  String ok = '';
-
-  @override void initState() { super.initState(); _load(); }
-  @override void dispose() { _c.dispose(); super.dispose(); }
-
-  Future<void> _load() async {
-    final tag = await deviceTag();
-    if (!mounted) return;
-    setState(() { current = tag; _c.text = tag; loading = false; });
-  }
-
-  Future<void> _save() async {
-    final t = _c.text.trim().toUpperCase();
-    if (!isValidDeviceTag(t)) { setState(() { error = 'الشكل المسموح: حرف + حرف أو رقم، مثال AB أو A1'; ok = ''; }); return; }
-    if (t == current) { setState(() { error = ''; ok = 'الكود زي ما هو'; }); return; }
-    setState(() { busy = true; error = ''; ok = ''; });
-    final me = await deviceId();
-    String? uid;
-    try { uid = Supabase.instance.client.auth.currentUser?.id; } catch (_) { uid = null; }
-    if (uid != null) {
-      // الكود مش ينفع يبقى مستخدم على جهاز تاني في نفس الحساب
-      try {
-        final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id').eq('user_id', uid).eq('tag', t);
-        final other = (rows as List).any((r) => '${(r as Map)['device_id'] ?? ''}'.trim() != me);
-        if (other) {
-          if (mounted) setState(() { busy = false; error = 'الكود ده مستخدم على جهاز تاني. اختار كود غيره.'; });
-          return;
-        }
-      } catch (e) {
-        logIt('MartIQ device tag check: $e');
-      }
-    }
-    await saveDeviceTag(t);
-    if (uid != null) {
-      try {
-        await Supabase.instance.client.from('device_tags').upsert({
-          'user_id': uid,
-          'tag': t,
-          'device_id': me,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        }, onConflict: 'user_id,device_id');
-      } catch (e) {
-        logIt('MartIQ device tag save: $e');
-      }
-    }
-    if (!mounted) return;
-    setState(() { current = t; busy = false; ok = 'تم تحديث الكود'; });
-  }
-
-  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
-    appBar: AppBar(title: const Text('كود الجهاز')),
-    body: loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 20), children: [
-      Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('حرفين بيبدا بيهم رقم الأوردر الجديد، مثال: $current-10001', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14)),
-        const SizedBox(height: 6),
-        Text('الأوردرات القديمة مش هتتغير.', style: TextStyle(color: muted, fontSize: 11.5)),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _c,
-          textAlign: TextAlign.center,
-          textCapitalization: TextCapitalization.characters,
-          maxLength: 2,
-          textDirection: TextDirection.ltr,
-          style: TextStyle(color: navy, fontWeight: FontWeight.w900, fontSize: 22, letterSpacing: 4),
-          decoration: InputDecoration(counterText: '', hintText: 'مثال: AB أو A1', hintStyle: TextStyle(color: muted.withValues(alpha: 0.55), fontSize: 16, letterSpacing: 0)),
-          onChanged: (v) { final up = v.toUpperCase(); if (up != v) { _c.value = TextEditingValue(text: up, selection: TextSelection.collapsed(offset: up.length)); } },
-        ),
-        if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error, style: TextStyle(color: danger, fontSize: 12))),
-        Padding(padding: const EdgeInsets.only(top: 6), child: Text('يسمح بحرفين فقط: حرف كبير + حرف أو رقم', style: TextStyle(color: muted, fontSize: 11))),
-        if (ok.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(ok, style: TextStyle(color: sage, fontSize: 12))),
-        const SizedBox(height: 12),
-        SizedBox(height: 46, child: FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: sage, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-          onPressed: busy ? null : _save,
-          child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('حفظ', style: TextStyle(fontWeight: FontWeight.w800)),
-        )),
-      ]))),
-    ]),
-  ));
-}
-
 class SettingsPage extends StatelessWidget {
   final Future<void> Function() onBackup;
   final Future<void> Function() onRestore;
