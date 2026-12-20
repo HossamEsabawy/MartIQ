@@ -3533,7 +3533,16 @@ class ShopDb {
   /// تعليم صف إنه اتدفع.
   Future<void> markPaid(String table, int id) async {
     ensureNotFrozen();
-    await db.update(table, {'paid': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'id = ?', whereArgs: [id]);
+    final now = DateTime.now();
+    final values = <String, Object?>{'paid': 1, 'dirty': 1, 'updated_at': now.toIso8601String()};
+    // المصروف: «تاريخ الدفع» هو تاريخ السداد. لو المستخدم ما كتبهوش، بيتكتب تاريخ اليوم وقت التعليم،
+    // وصافي ربح الشهر بيتحسب عليه. لو مكتوب من قبل بيفضل زي ما هو.
+    if (table == 'expenses') {
+      final rows = await db.query('expenses', columns: ['due_date'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final current = rows.isEmpty ? '' : '${rows.first['due_date'] ?? ''}'.trim();
+      if (current.isEmpty) values['due_date'] = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    }
+    await db.update(table, values, where: 'id = ?', whereArgs: [id]);
   }
 
   /// تصفير جدول كامل: حذف ناعم لكل الصفوف عشان المزامنة تشيلهم من السحابة كمان.
@@ -13685,6 +13694,22 @@ class SalesLogCard extends StatelessWidget {
     );
   }
 }
+/// المصروفات المدفوعة اللي تاريخ دفعها داخل الفترة.
+/// تاريخ الدفع هو `due_date` (خانة «تاريخ الدفع»)، والصفوف القديمة اللي ملهاش تاريخ
+/// بتتحسب بتاريخ تسجيلها `created_at`. المصروف غير المدفوع مش بيتخصم خالص.
+double paidExpensesIn(List<Map<String, Object?>> rows, DateTime from, DateTime to) {
+  var total = 0.0;
+  for (final r in rows) {
+    if (((r['paid'] as int?) ?? 0) != 1) continue;
+    if (((r['deleted'] as int?) ?? 0) == 1) continue;
+    final raw = '${r['due_date'] ?? ''}'.trim();
+    final dt = DateTime.tryParse(raw.isNotEmpty ? raw : '${r['created_at'] ?? ''}')?.toLocal();
+    if (dt == null) continue;
+    if (!dt.isBefore(from) && dt.isBefore(to)) total += numOf(r['amount']);
+  }
+  return total;
+}
+
 class AnalyticsPage extends StatefulWidget { const AnalyticsPage({super.key}); @override State<AnalyticsPage> createState() => _AnalyticsPageState(); }
 
 /// ألوان لوحة التحليلات — من الموك أب المعتمد.
@@ -13975,6 +14000,33 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     ]),
   );
 
+  /// تفصيل صافي الربح: إيراد، تكلفة البضاعة، إجمالي الربح، المصروفات المدفوعة، صافي الربح.
+  /// نفس الحساب المستخدم في كل شاشات التقارير: `paidExpensesIn` لمصروفات الشهر المدفوعة.
+  Widget _breakdownCard(double revenue, double cogs, double gross, double expensesPaid, double net) {
+    Widget row(String label, String value, {bool strong = false, Color? color}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        Expanded(child: Text(label, style: TextStyle(fontSize: 12, color: strong ? _dashNavy : _dashSlate, fontWeight: strong ? FontWeight.w800 : FontWeight.w600))),
+        Text(value, style: TextStyle(fontSize: strong ? 13 : 12.5, fontWeight: strong ? FontWeight.w800 : FontWeight.w700, color: color ?? _dashNavy)),
+      ]),
+    );
+    return _card(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _cardHead('تفصيل الربح', Icons.receipt_long, pill: '${money.format(net)} $curSym'),
+        const SizedBox(height: 4),
+        row('الإيراد', '${money.format(revenue)} $curSym'),
+        Divider(height: 1, color: _dashPill),
+        row('تكلفة البضاعة', '${money.format(cogs)} $curSym'),
+        Divider(height: 1, color: _dashPill),
+        row('إجمالي الربح', '${money.format(gross)} $curSym'),
+        Divider(height: 1, color: _dashPill),
+        row('المصروفات المدفوعة', '${money.format(expensesPaid)} $curSym'),
+        Divider(height: 1, color: _dashPill),
+        row('صافي الربح', '${money.format(net)} $curSym', strong: true, color: net < 0 ? const Color(0xFFB3261E) : _dashNavy),
+      ]),
+    );
+  }
+
   Widget _profitCard(List<double> weekly, double avg, double totalProfit, double expensesTotal, double revenueTotal, {double? chartHeight, TextStyle? labelStyle}) {
     final chart = CustomPaint(painter: _BarsTrendPainter(values: weekly, average: avg, slate: _dashSlate, navy: _dashNavy, pill: _dashPill, labelStyle: labelStyle));
     return _card(
@@ -14003,9 +14055,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final prevRet = _inRange(returns, prevFrom, from).where((r) => '${r['kind']}' == 'sale').toList();
     final prevExp = _inRange(expenses, prevFrom, from);
     final revenue = _revenue(cur, curRet);
-    final net = _gross(cur, curRet, avg) - _expenses(exp);
+    final expPaid = paidExpensesIn(expenses, from, to);
+    final prevExpPaid = paidExpensesIn(expenses, prevFrom, from);
+    final gross = _gross(cur, curRet, avg);
+    final net = gross - expPaid;
     final prevRevenue = _revenue(prev, prevRet);
-    final prevNet = _gross(prev, prevRet, avg) - _expenses(prevExp);
+    final prevNet = _gross(prev, prevRet, avg) - prevExpPaid;
     final byDay = <DateTime, double>{};
     final byProduct = <String, double>{};
     for (final r in cur) {
@@ -14025,9 +14080,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     for (final e in byProduct.entries) { if (e.value > bestProductVal) { bestProductVal = e.value; bestProduct = e.key; } }
     return {
       'revenue': revenue, 'net': net, 'invoices': cur.length,
+      'cogs': revenue - gross, 'gross': gross, 'expensesPaid': expPaid,
       'margin': revenue <= 0 ? 0.0 : net / revenue * 100,
       'prevRevenue': prevRevenue, 'prevNet': prevNet, 'prevInvoices': prev.length,
-      'expenses': _expenses(exp), 'bestDay': bestDay, 'bestDayValue': bestVal,
+      'expenses': expPaid, 'bestDay': bestDay, 'bestDayValue': bestVal,
       'bestProduct': bestProduct, 'bestProductValue': bestProductVal,
       'avgInvoice': cur.isEmpty ? 0.0 : revenue / cur.length,
     };
@@ -14152,8 +14208,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
 
     final revenue = _revenue(cur, curRet);
     final prevRevenue = _revenue(prev, prevRet);
-    final net = _gross(cur, curRet, avg) - _expenses(curExp);
-    final prevNet = _gross(prev, prevRet, avg) - _expenses(prevExp);
+    final gross = _gross(cur, curRet, avg);
+    final expPaid = paidExpensesIn(expenses, from, to);
+    final net = gross - expPaid;
+    final prevNet = _gross(prev, prevRet, avg) - paidExpensesIn(expenses, prevFrom, prevTo);
     final invoices = cur.length;
     final prevInvoices = prev.length;
     final margin = revenue <= 0 ? 0.0 : net / revenue * 100;
@@ -14219,7 +14277,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Expanded(flex: 5, child: _salesCard(daily, prevDaily, labels, _days, chartHeight: 230, labelStyle: axisStyle)),
                 const SizedBox(width: 8),
-                Expanded(flex: 4, child: _profitCard(weekly, weeklyAvg, net, _expenses(curExp), revenue, chartHeight: 230, labelStyle: axisStyle)),
+                Expanded(flex: 4, child: _profitCard(weekly, weeklyAvg, net, expPaid, revenue, chartHeight: 230, labelStyle: axisStyle)),
                 const SizedBox(width: 8),
                 Expanded(flex: 4, child: _topCard(top5, revenue, expand: true)),
               ])),
@@ -14233,11 +14291,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           const SizedBox(height: 8),
           Row(children: [Expanded(child: kpis[2]), const SizedBox(width: 8), Expanded(child: kpis[3])]),
           const SizedBox(height: 12),
+          _breakdownCard(revenue, revenue - gross, gross, expPaid, net),
+          const SizedBox(height: 12),
           _salesCard(daily, prevDaily, labels, _days, labelStyle: axisStyle),
           const SizedBox(height: 12),
           _topCard(top5, revenue),
           const SizedBox(height: 12),
-          _profitCard(weekly, weeklyAvg, net, _expenses(curExp), revenue, labelStyle: axisStyle),
+          _profitCard(weekly, weeklyAvg, net, expPaid, revenue, labelStyle: axisStyle),
           const SizedBox(height: 18),
           Row(children: [Icon(Icons.assessment_outlined, size: 18, color: _dashNavy), SizedBox(width: 6), Text('التقارير', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _dashNavy))]),
           const SizedBox(height: 10),
