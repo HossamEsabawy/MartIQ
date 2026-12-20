@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.2.0';
+const appVersion = '3.3.1';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -6287,6 +6287,41 @@ class SyncService {
     }
   }
 
+  static Timer? _pullTick;
+  static bool _tickBusy = false;
+
+  /// سحب دوري خفيف كل ٦٠ ثانية وهو في المقدمة — شبكة أمان لو الاشتراك اللحظي مات.
+  /// لو سحب سابق لسه شغال بيتخطى الدورة (مفيش تراكم).
+  static void startPullTick() {
+    if (_pullTick != null) return;
+    _pullTick = Timer.periodic(const Duration(seconds: 60), (_) async {
+      if (paused || running || _tickBusy) return;
+      final client = Supabase.instance.client;
+      if (client.auth.currentUser == null) return;
+      _tickBusy = true;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final failed = <String>[];
+        for (final table in ShopDb.syncTables) {
+          await _pullTable(client, ShopDb.instance, prefs, table, failed: failed);
+        }
+        if (failed.isEmpty) {
+          AccountStore.instance.bumpRevision();
+          try { await ensureOrderNumbers(ShopDb.instance.db); } catch (_) {}
+        }
+      } catch (e) {
+        logIt('MartIQ pull tick: $e');
+      } finally {
+        _tickBusy = false;
+      }
+    });
+  }
+
+  static void stopPullTick() {
+    _pullTick?.cancel();
+    _pullTick = null;
+  }
+
   static void stopRealtimeWatch() {
     _realtimeRetry?.cancel();
     _realtimeRetry = null;
@@ -6300,6 +6335,7 @@ class SyncService {
   /// رجوع التطبيق للمقدمة: اشتراك جديد + سحب جزئي لكل جدول (اللي فات وقت القطع).
   static void resumeRealtime() {
     startRealtimeWatch();
+    startPullTick();
     for (final table in ShopDb.syncTables) {
       unawaited(pullTableNow(table));
     }
@@ -6886,7 +6922,6 @@ class SyncService {
       // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
       unawaited(syncDevicesRegistry());
       lastSuccessAt = DateTime.now();
-      startRealtimeWatch();
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -6895,6 +6930,9 @@ class SyncService {
       return 'لم تتم المزامنة. ${friendlyError(e)}';
     } finally {
       running = false;
+      // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
+      startRealtimeWatch();
+      startPullTick();
       AccountStore.instance.recheckInvite();
     }
   }
@@ -8996,6 +9034,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) { _retryCloud(force: true); SyncService.resumeRealtime(); }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive || state == AppLifecycleState.detached || state == AppLifecycleState.hidden) {
+      SyncService.stopPullTick();
       AccountStore.instance.persistInviteClock();
     }
   }
