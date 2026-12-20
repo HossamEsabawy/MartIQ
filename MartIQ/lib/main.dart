@@ -6324,6 +6324,9 @@ class SyncService {
     return newest;
   }
 
+  /// وقت آخر مزامنة نجحت — بيتستخدم لفاصل مزامنة الرجوع من الخلفية.
+  static DateTime? lastSuccessAt;
+
   static Future<String?> syncNow() async {
     if (paused) return null;
     if (running) return null;
@@ -6702,6 +6705,8 @@ class SyncService {
         if (prefs.getBool(accountScopedKey('src_sync_failed')) ?? false) {
           await prefs.setBool(accountScopedKey('src_sync_failed'), false);
         }
+        // «مصدري» ليه مسار منفصل، فبيبلّغ الشاشات بنفسه بعد ما يخلص
+        AccountStore.instance.bumpRevision();
         try { await db.syncProductBarcodes(client, user.id); } catch (e) { logIt('MartIQ barcode sync: $e'); }
       } catch (e) {
         // متوقفش باقي المزامنة، بس لازم المستخدم يعرف — مرة واحدة لحد ما ينجح
@@ -6728,6 +6733,7 @@ class SyncService {
       }
       // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
       unawaited(syncDevicesRegistry());
+      lastSuccessAt = DateTime.now();
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -8845,6 +8851,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       await AccountStore.instance.refreshProfile();
       if (!mounted) return;
       setState(() {});
+      // الرجوع من الخلفية: فاصل ٦٠ ثانية عشان مانضربش السيرفر مع كل فتحة
+      final last = SyncService.lastSuccessAt;
+      if (last != null && DateTime.now().difference(last) < const Duration(seconds: 60)) return;
       SyncService.syncNow();
     }
   }
@@ -12172,13 +12181,22 @@ class _StockPageState extends State<StockPage> {
     });
   }
 
-  @override void initState() { super.initState(); dataRevision.addListener(_onData); refreshTick.addListener(_onData); refresh(); }
+  @override void initState() {
+    super.initState();
+    dataRevision.addListener(_onData);
+    refreshTick.addListener(_onData);
+    // السحب من السحابة بينتهي بـbumpRevision: من غيره الصفحة بتفضل على بيانات قديمة
+    // لحد ما يحصل تعديل محلي.
+    AccountStore.instance.revision.addListener(_onData);
+    refresh();
+  }
 
   void _onData() { if (mounted) refresh(); }
 
   @override void dispose() {
     dataRevision.removeListener(_onData);
     refreshTick.removeListener(_onData);
+    AccountStore.instance.revision.removeListener(_onData);
     srcCode.dispose(); srcName.dispose(); searchCode.dispose(); searchName.dispose(); super.dispose();
   }
 
