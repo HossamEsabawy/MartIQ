@@ -3297,6 +3297,22 @@ class ShopDb {
     bumpDataRevision();
   }
 
+  /// أول كود رباعي فاضي لمصدري — بيتفادى الأكواد المستخدمة في مصدري وفي المخزون.
+  Future<String> nextSourceCode() async {
+    final used = <int>{};
+    for (final row in await db.rawQuery('SELECT CAST(source_code AS INTEGER) AS n FROM source_products')) {
+      final n = int.tryParse('${row['n']}');
+      if (n != null && n > 0) used.add(n);
+    }
+    for (final row in await db.rawQuery('SELECT CAST(code AS INTEGER) AS n FROM products')) {
+      final n = int.tryParse('${row['n']}');
+      if (n != null && n > 0) used.add(n);
+    }
+    var n = 1;
+    while (used.contains(n)) { n++; }
+    return n.toString().padLeft(4, '0');
+  }
+
   /// مزامنة «مصدري» في الخلفية: upsert على (user_id, source_code). القراءة على الدوام من المحلي.
   Future<void> syncSourceProducts(dynamic client, String userId) async {
     final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: 300);
@@ -11989,6 +12005,9 @@ class _StockPageState extends State<StockPage> {
   List<Map<String, Object?>> sources = [];
   bool loading = true;
   final srcCode = TextEditingController(), srcName = TextEditingController();
+
+  /// الباركود اللي اتقرأ في تاب «كود المنتج» ومستني الاسم يتحفظ.
+  String _pendingSrcBarcode = '';
   final searchCode = TextEditingController(), searchName = TextEditingController();
   final GlobalKey _searchBarKey = GlobalKey();
 
@@ -12054,29 +12073,38 @@ class _StockPageState extends State<StockPage> {
     setState(() => searchCode.text = hit != null ? '${hit['code']}' : b);
   }
 
-  /// مسح من تاب «كود المنتج»: بيملّي خانة كود المصدر بالكود الرباعي من جدول الترجمة.
+  /// مسح من تاب «كود المنتج»: الباركود المعروف بيملّي الكود الرباعي،
+  /// والباركود الجديد بيتولّد له كود رباعي تلقائي ويتربط في المترجم — المستخدم بيكتب الاسم بس.
   Future<void> _scanForSource() async {
     final b = await _scanBarcode();
     if (b == null || !mounted) return;
     final owner = await ShopDb.instance.barcodeOwner(b);
     if (!mounted) return;
     if (owner != null && owner.isNotEmpty) {
-      setState(() { srcCode.text = owner; _srcCodeErr = ''; });
-      await _lookupSource(owner);
+      final src = await ShopDb.instance.findSourceProduct(owner);
+      if (!mounted) return;
+      final nm = '${src?['product_name'] ?? ''}'.trim();
+      setState(() {
+        srcCode.text = owner;
+        _srcCodeErr = '';
+        _pendingSrcBarcode = b;
+        if (nm.isNotEmpty && srcName.text.trim().isEmpty) srcName.text = nm;
+      });
+      _toast(nm.isEmpty ? 'الباركود مرتبط بالكود $owner — اكتب اسم الصنف' : 'الباركود مرتبط بالكود $owner — $nm');
       return;
     }
-    final add = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      backgroundColor: card,
-      titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
-      contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
-      title: const Text('الصنف غير مسجّل'),
-      content: Text('الباركود $b غير مرتبط بأي صنف. هل تريد إضافته من تبويب المخزون؟'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: const Text('إضافة صنف')),
-      ],
-    ));
-    if (add == true && mounted) setState(() => mode = 0);
+    await _registerNewBarcode(b);
+  }
+
+  /// باركود جديد: توليد كود رباعي وربطه في المترجم، وفتح تاب «كود المنتج» بالكود جاهز.
+  Future<void> _registerNewBarcode(String b) async {
+    try {
+      final newCode = await ShopDb.instance.nextSourceCode();
+      await ShopDb.instance.saveBarcode(b, newCode);
+      if (!mounted) return;
+      setState(() { srcCode.text = newCode; _srcCodeErr = ''; _pendingSrcBarcode = b; mode = 1; });
+      _toast('تم توليد الكود $newCode — اكتب اسم الصنف واحفظ');
+    } catch (e) { _toast(friendlyError(e)); }
   }
 
   Future<void> _addSource() async {
@@ -12088,6 +12116,10 @@ class _StockPageState extends State<StockPage> {
     if (_srcCodeErr.isNotEmpty) setState(() => _srcCodeErr = '');
     try {
       await ShopDb.instance.saveSourceProduct(srcCode.text, srcName.text);
+      if (_pendingSrcBarcode.isNotEmpty) {
+        try { await ShopDb.instance.saveBarcode(_pendingSrcBarcode, srcCode.text); } catch (e) { logIt('MartIQ src barcode save: $e'); }
+        _pendingSrcBarcode = '';
+      }
       srcCode.clear(); srcName.clear();
       await refresh();
       SyncService.syncNow();
@@ -12260,7 +12292,7 @@ class _StockPageState extends State<StockPage> {
         // مساحة تحت الجدول بارتفاع زرار الحاسبة عشان الزرار ما يغطي أي صف
         // مفيش أي مسافة ثابتة بين آخر صف وشريط البحث: الجدول بيوصل للشريط على طول
         : CustomScrollView(key: const PageStorageKey('stock-scroll'), physics: const AlwaysScrollableScrollPhysics(), slivers: [
-        SliverToBoxAdapter(child: InventoryPage(section: 'add', embedded: true)),
+        SliverToBoxAdapter(child: InventoryPage(section: 'add', embedded: true, onNewBarcode: _registerNewBarcode)),
         SliverPersistentHeader(pinned: true, delegate: _PinnedBar(height: 54, child: Container(
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -12367,7 +12399,10 @@ class InventoryPage extends StatefulWidget {
   final String section;
   /// جوه صفحة تانية: كولوم مش لستة.
   final bool embedded;
-  const InventoryPage({super.key, this.section = 'all', this.embedded = false});
+  const InventoryPage({super.key, this.section = 'all', this.embedded = false, this.onNewBarcode});
+
+  /// لما الباركود يبقى جديد خالص: بيسلّمه لشاشة المخزون عشان تولّد كود رباعي وتفتح تاب «كود المنتج».
+  final Future<void> Function(String barcode)? onNewBarcode;
   @override State<InventoryPage> createState() => _InventoryPageState();
 }
 String _normalizeSearchText(String value) => value
@@ -13034,22 +13069,26 @@ class _InventoryPageState extends State<InventoryPage> {
     final owner = await ShopDb.instance.barcodeOwner(b);
     if (!mounted) return;
     if (owner != null && owner.isNotEmpty) {
-      final row = rows.where((r) => '${r['code']}' == owner).toList();
-      final nm = row.isEmpty ? '' : '${row.first['name']}';
-      final go = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-        backgroundColor: card,
-        titleTextStyle: TextStyle(color: danger, fontSize: 16.5, fontWeight: FontWeight.w800),
-        contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
-        title: const Text('الباركود مستخدم من قبل'),
-        content: Text('الباركود $b مرتبط بـ «${nm.isEmpty ? owner : nm}» — كود $owner. إذا أكملت، سيتم تغيير الربط إلى الصنف الجديد.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: Colors.white), child: const Text('استبدال الربط')),
-        ],
-      ));
-      if (go != true) return;
+      // الباركود متسجل في المترجم: بنجيب الكود الرباعي واسم الصنف منه ونملّي الخانات
+      final src = await ShopDb.instance.findSourceProduct(owner);
+      if (!mounted) return;
+      final nm = '${src?['product_name'] ?? ''}'.trim();
+      setState(() {
+        code.text = owner;
+        if (nm.isNotEmpty) name.text = nm;
+        _nameAuto = false;
+        _pendingBarcode = b;
+        _codeErr = '';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(nm.isEmpty ? 'الكود $owner — اكتب اسم الصنف' : 'تم جلب «$nm» بالكود $owner')));
+      return;
     }
-    if (mounted) setState(() => _pendingBarcode = b);
+    // باركود جديد تمامًا: شاشة المخزون هي اللي بتولّد له كود رباعي وتفتح تاب «كود المنتج»
+    if (widget.onNewBarcode == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 3), content: Text('الباركود $b مش متسجل — سجّله من تبويب «كود المنتج»')));
+      return;
+    }
+    await widget.onNewBarcode!(b);
   }
 
   /// بار إضافة المخزون: بلوك من سطرين — (الكود بأيقونة سكان ديكور + الصنف)، ثم (الكمية + الشراء + البيع + إضافة).
