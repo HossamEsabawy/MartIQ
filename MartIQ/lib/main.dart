@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.2.2';
+const appVersion = '3.2.0';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -2282,6 +2282,16 @@ class _ActiveDevicesPageState extends State<ActiveDevicesPage> {
       if (refreshing) const Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))),
     ]),
     body: loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 20), children: [
+      // أكتر من جهاز على نفس الحساب: تنبيه ثابت فوق الشاشة (من غير زر إغلاق)
+      if (devices.length > 1) Padding(padding: const EdgeInsets.only(bottom: 12), child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: warnSurface, borderRadius: BorderRadius.circular(14), border: Border.all(color: warnInk.withValues(alpha: .35))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.devices_other, size: 20, color: warnInk),
+          const SizedBox(width: 10),
+          Expanded(child: Text('الحساب مستخدم على أكثر من جهاز. تأكد من الاتصال بالإنترنت لتجنّب التعارض بين البيانات.', style: TextStyle(color: warnInk, fontSize: 12.5, height: 1.6, fontWeight: FontWeight.w600))),
+        ]),
+      )),
       if (devices.isEmpty) Padding(padding: const EdgeInsets.only(top: 30), child: Center(child: Text('مفيش أجهزة مسجلة', style: TextStyle(color: muted, fontSize: 14)))),
       for (final d in devices) Padding(padding: const EdgeInsets.only(bottom: 10), child: _card(d)),
       if (tagConflict) Padding(padding: const EdgeInsets.only(bottom: 10), child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: danger.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)), child: Row(children: [
