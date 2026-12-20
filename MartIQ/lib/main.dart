@@ -12020,8 +12020,8 @@ class _StockPageState extends State<StockPage> {
   Widget _scanChip(VoidCallback onTap, {bool compact = false, bool tiny = false}) => IconButton(
     tooltip: 'مسح باركود',
     padding: EdgeInsets.zero,
-    constraints: BoxConstraints(minWidth: tiny ? 24 : (compact ? 30 : 34), minHeight: tiny ? 24 : (compact ? 30 : 34)),
-    icon: Icon(Icons.qr_code_scanner, size: tiny ? 15 : (compact ? 17 : 19), color: sage),
+    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+    icon: Icon(Icons.qr_code_scanner, size: 17, color: sage),
     onPressed: onTap,
   );
 
@@ -12034,6 +12034,15 @@ class _StockPageState extends State<StockPage> {
       logIt('MartIQ scan open: $e');
       return null;
     }
+  }
+
+  /// مسح من خانة «بحث بالكود»: بيملّي الخانة بالكود ويفلتر فورًا.
+  Future<void> _scanForSearch() async {
+    final b = await _scanBarcode();
+    if (b == null || !mounted) return;
+    final hit = await ShopDb.instance.productByBarcode(b);
+    if (!mounted) return;
+    setState(() => searchCode.text = hit != null ? '${hit['code']}' : b);
   }
 
   /// مسح من تاب «كود المنتج»: بيملّي خانة كود المصدر بالكود الرباعي من جدول الترجمة.
@@ -12175,13 +12184,15 @@ class _StockPageState extends State<StockPage> {
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
         child: Row(children: [
-          Expanded(flex: 5, child: TextField(controller: srcCode, keyboardType: TextInputType.number, inputFormatters: codeFieldFormatters(max4: true), onChanged: (v) => setState(() => _srcCodeErr = (v.trim().isEmpty || (codes4Only.value ? newCodeOk(v) : codeIsDigits(v))) ? '' : (codes4Only.value ? newCodeMsg : codeDigitsMsg)), decoration: InputDecoration(hintText: 'كود المصدر', hintStyle: const TextStyle(fontSize: 11.5), errorText: _srcCodeErr.isEmpty ? null : _srcCodeErr, errorStyle: TextStyle(fontSize: 10, color: danger), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: srcCode.text.isEmpty ? null : IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 26, minHeight: 26), icon: const Icon(Icons.close, size: 15), onPressed: () { srcCode.clear(); setState(() {}); }), suffixIconConstraints: const BoxConstraints(minWidth: 26, minHeight: 26), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)), onSubmitted: _lookupSource)),
+          Expanded(flex: 5, child: TextField(controller: srcCode, keyboardType: TextInputType.number, inputFormatters: codeFieldFormatters(max4: true), onChanged: (v) => setState(() => _srcCodeErr = (v.trim().isEmpty || (codes4Only.value ? newCodeOk(v) : codeIsDigits(v))) ? '' : (codes4Only.value ? newCodeMsg : codeDigitsMsg)), decoration: InputDecoration(hintText: 'كود المصدر', hintStyle: const TextStyle(fontSize: 11.5), errorText: _srcCodeErr.isEmpty ? null : _srcCodeErr, errorStyle: TextStyle(fontSize: 10, color: danger), isDense: true, filled: true, fillColor: fieldBg, contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14), suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+  if (srcCode.text.isNotEmpty) IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 24, minHeight: 24), icon: const Icon(Icons.close, size: 14), onPressed: () { srcCode.clear(); setState(() {}); }),
+  _scanChip(_scanForSource),
+]), suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)), onSubmitted: _lookupSource)),
           const SizedBox(width: 6),
           Expanded(flex: 5, child: TextField(controller: srcName, onChanged: (_) => setState(() {}), decoration: InputDecoration(hintText: 'اسم الصنف', hintStyle: const TextStyle(fontSize: 11.5), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: srcName.text.isEmpty ? null : IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 28, minHeight: 28), icon: const Icon(Icons.close, size: 15), onPressed: () { srcName.clear(); setState(() {}); }), suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)))),
           const SizedBox(width: 6),
           SizedBox(height: 46, child: FilledButton(onPressed: _addSource, style: FilledButton.styleFrom(minimumSize: const Size(56, 46), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))), child: const Text('حفظ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)))),
-          const SizedBox(width: 4),
-          SizedBox(width: 34, height: 46, child: IconButton(tooltip: 'مسح باركود', padding: EdgeInsets.zero, icon: Icon(Icons.qr_code_scanner, size: 20, color: sage), onPressed: _scanForSource)),
+
         ]),
       ),
       if (sources.isEmpty)
@@ -12307,10 +12318,12 @@ class _StockPageState extends State<StockPage> {
             ],
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.qr_code_2),
               labelText: 'بحث بالكود',
-              // المسح جوه الحقل نفسه زي باقي التطبيقات
-              suffixIcon: searchCode.text.isEmpty ? null : IconButton(tooltip: 'مسح', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(searchCode.clear)),
+              // زر المسح + زر التفريغ جوه الخانة زي باقي خانات الكود
+              suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (searchCode.text.isNotEmpty) IconButton(tooltip: 'مسح', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(searchCode.clear)),
+                _scanChip(_scanForSearch),
+              ]),
             ),
           )),
           const SizedBox(width: 8),
@@ -12887,18 +12900,18 @@ class _InventoryPageState extends State<InventoryPage> {
       prefixIcon: scan ? _scanIcon() : null,
       prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
       suffixIcon: onScan == null ? null : _scanChip(onScan, compact: true),
-      suffixIconConstraints: onScan == null ? null : const BoxConstraints(minWidth: 30, minHeight: 30),
+      suffixIconConstraints: onScan == null ? null : const BoxConstraints(minWidth: 32, minHeight: 32),
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 15),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
     ),
   );
 
   /// زر «امسح» اللي جوه الخانة: مساحة ثابتة فمايزحش الكلام.
-  Widget _scanChip(VoidCallback onTap, {bool compact = false}) => IconButton(
+  Widget _scanChip(VoidCallback onTap, {bool compact = false, bool tiny = false}) => IconButton(
     tooltip: 'مسح باركود',
     padding: EdgeInsets.zero,
-    constraints: BoxConstraints(minWidth: compact ? 30 : 34, minHeight: compact ? 30 : 34),
-    icon: Icon(Icons.qr_code_scanner, size: compact ? 17 : 19, color: sage),
+    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+    icon: Icon(Icons.qr_code_scanner, size: 17, color: sage),
     onPressed: onTap,
   );
 
@@ -12920,7 +12933,7 @@ class _InventoryPageState extends State<InventoryPage> {
       prefixIcon: icon == null ? null : Icon(icon, size: 19, color: muted),
       prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
       suffixIcon: onScan == null ? null : _scanChip(onScan),
-      suffixIconConstraints: onScan == null ? null : const BoxConstraints(minWidth: 40, minHeight: 40),
+      suffixIconConstraints: onScan == null ? null : const BoxConstraints(minWidth: 32, minHeight: 32),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
