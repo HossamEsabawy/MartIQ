@@ -13843,19 +13843,30 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     return picks;
   }
 
-  List<double> _weeklyProfit(List<Map<String, Object?>> rows, List<Map<String, Object?>> rets, List<Map<String, Object?>> exp, Map<String, double> avg, DateTime from, DateTime to) {
+  List<double> _weeklyProfit(List<Map<String, Object?>> rows, List<Map<String, Object?>> rets, List<Map<String, Object?>> allExpenses, Map<String, double> avg, DateTime from, DateTime to) {
     final buckets = 4;
     final total = to.difference(from).inDays.toDouble();
     final out = List<double>.filled(buckets, 0);
+    int? bucketOf(DateTime dt) {
+      final idx = ((dt.difference(from).inMinutes / (total * 24 * 60)) * buckets).floor().clamp(0, buckets - 1);
+      return idx;
+    }
     void add(Map<String, Object?> r, double v) {
       final dt = DateTime.tryParse('${r['created_at']}')?.toLocal();
       if (dt == null) return;
-      final idx = ((dt.difference(from).inMinutes / (total * 24 * 60)) * buckets).floor().clamp(0, buckets - 1);
-      out[idx] += v;
+      out[bucketOf(dt)!] += v;
     }
     for (final r in rows) add(r, saleProfitOf(r, avg) ?? 0);
     for (final r in rets) add(r, numOf(r['profit_delta']));
-    for (final r in exp) add(r, -numOf(r['amount']));
+    // المصروفات بنفس قاعدة صافي الربح: المدفوع بس، وبتاريخ الدفع (وإلا تاريخ التسجيل)
+    for (final r in allExpenses) {
+      if (((r['paid'] as int?) ?? 0) != 1) continue;
+      if (((r['deleted'] as int?) ?? 0) == 1) continue;
+      final raw = '${r['due_date'] ?? ''}'.trim();
+      final dt = DateTime.tryParse(raw.isNotEmpty ? raw : '${r['created_at'] ?? ''}')?.toLocal();
+      if (dt == null) continue;
+      out[bucketOf(dt)!] += -numOf(r['amount']);
+    }
     return out;
   }
 
@@ -14231,7 +14242,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final top = byCode.values.toList()..sort((a, b) => numOf(b['rev']).compareTo(numOf(a['rev'])));
     final top5 = top.take(5).toList();
 
-    final weekly = _weeklyProfit(cur, curRet, curExp, avg, from, to);
+    final weekly = _weeklyProfit(cur, curRet, expenses, avg, from, to);
     final weeklyAvg = weekly.isEmpty ? 0.0 : weekly.fold<double>(0, (a, b) => a + b) / weekly.length;
 
     final noData = sales.isEmpty && expenses.isEmpty && products.isEmpty;
