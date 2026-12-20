@@ -13694,6 +13694,12 @@ class SalesLogCard extends StatelessWidget {
     );
   }
 }
+/// بداية الأسبوع الميلادي (الأحد) لليوم اللي فيه التاريخ ده، من ١٢:٠٠ ص.
+DateTime calendarWeekStart(DateTime d) => DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday % 7));
+
+/// بداية الشهر الميلادي (أول يوم فيه) من ١٢:٠٠ ص.
+DateTime calendarMonthStart(DateTime d) => DateTime(d.year, d.month, 1);
+
 /// المصروفات المدفوعة اللي تاريخ دفعها داخل الفترة.
 /// تاريخ الدفع هو `due_date` (خانة «تاريخ الدفع»)، والصفوف القديمة اللي ملهاش تاريخ
 /// بتتحسب بتاريخ تسجيلها `created_at`. المصروف غير المدفوع مش بيتخصم خالص.
@@ -13768,21 +13774,32 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
 
   DateTime get _today { final n = DateTime.now(); return DateTime(n.year, n.month, n.day); }
 
+  /// حدود الفترة ميلادية: اليوم الحالي، الأسبوع من الأحد للسبت، الشهر من أوله لآخره.
   DateTime get _from {
     switch (period) {
       case 'day': return _today;
-      case 'week': return _today.subtract(const Duration(days: 6));
-      case 'custom': final f = customFrom ?? _today.subtract(const Duration(days: 29)); return DateTime(f.year, f.month, f.day);
-      default: return _today.subtract(const Duration(days: 29));
+      case 'week': return calendarWeekStart(_today);
+      case 'custom': final f = customFrom ?? calendarMonthStart(_today); return DateTime(f.year, f.month, f.day);
+      default: return calendarMonthStart(_today);
     }
   }
 
   DateTime get _to {
     switch (period) {
       case 'day': return _today.add(const Duration(days: 1));
-      case 'week': return _today.add(const Duration(days: 1));
+      case 'week': return calendarWeekStart(_today).add(const Duration(days: 7));
       case 'custom': final t = customTo ?? _today; return DateTime(t.year, t.month, t.day).add(const Duration(days: 1));
-      default: return _today.add(const Duration(days: 1));
+      default: return DateTime(_today.year, _today.month + 1, 1);
+    }
+  }
+
+  /// الفترة السابقة على نفس المنطق الميلادي: الأسبوع اللي فات، الشهر اللي فات، اليوم اللي فات.
+  DateTime get _prevFrom {
+    switch (period) {
+      case 'day': return _today.subtract(const Duration(days: 1));
+      case 'week': return calendarWeekStart(_today).subtract(const Duration(days: 7));
+      case 'custom': return _from.subtract(Duration(days: _days));
+      default: return DateTime(_today.year, _today.month - 1, 1);
     }
   }
 
@@ -13886,8 +13903,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   Widget _filterBar() {
     final items = <List<String>>[
       ['day', 'اليوم'],
-      ['week', 'آخر أسبوع'],
-      ['month', 'آخر شهر'],
+      ['week', 'هذا الأسبوع'],
+      ['month', 'هذا الشهر'],
       ['custom', 'مخصص'],
     ];
     return Row(children: [
@@ -14058,7 +14075,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   Map<String, Object?> _stats(DateTime from, DateTime to, Map<String, double> avg) {
     final days = to.difference(from).inDays;
     final span = days < 1 ? 1 : days;
-    final prevFrom = from.subtract(Duration(days: span));
+    // الفترة السابقة بنفس المنطق الميلادي: اليوم اللي فات، الأسبوع اللي فات، الشهر اللي فات
+    final prevFrom = span == 1
+      ? from.subtract(const Duration(days: 1))
+      : (span == 7 ? from.subtract(const Duration(days: 7)) : DateTime(from.year, from.month - 1, 1));
     final cur = _inRange(sales, from, to);
     final curRet = _inRange(returns, from, to).where((r) => '${r['kind']}' == 'sale').toList();
     final exp = _inRange(expenses, from, to);
@@ -14212,7 +14232,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final curRet = _inRange(returns, from, to).where((r) => '${r['kind']}' == 'sale').toList();
     final curExp = _inRange(expenses, from, to);
     final prevTo = from;
-    final prevFrom = from.subtract(Duration(days: _days));
+    final prevFrom = _prevFrom;
     final prev = _inRange(sales, prevFrom, prevTo);
     final prevRet = _inRange(returns, prevFrom, prevTo).where((r) => '${r['kind']}' == 'sale').toList();
     final prevExp = _inRange(expenses, prevFrom, prevTo);
@@ -14641,14 +14661,18 @@ class _UsageGuidePageState extends State<UsageGuidePage> {
 
 class ReportsPage extends StatelessWidget {
   const ReportsPage({super.key});
+  /// عدد أيام الأسبوع الميلادي والشهر الميلادي من بدايتهما لليوم الحالي (شاملة اليوم).
+  static int get _weekDays => DateTime.now().difference(calendarWeekStart(DateTime.now())).inDays + 1;
+  static int get _monthDays => DateTime.now().difference(calendarMonthStart(DateTime.now())).inDays + 1;
+
   @override Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
     child: Scaffold(
       appBar: AppBar(title: const Text('تقرير')),
       body: ListView(padding: const EdgeInsets.fromLTRB(14, 10, 14, 20), children: [
         _reportTile(context, 'تقرير يومي', 'ملخص اليوم: كم اشتريت وبعت وربحت', 0),
-        _reportTile(context, 'تقرير آخر ٧ أيام', 'الأرقام نفسها على مدى الأسبوع', 7),
-        _reportTile(context, 'تقرير شهري', 'آخر ٣٠ يوم + نصائح للمخزون', 30),
+        _reportTile(context, 'تقرير أسبوعي', 'الأرقام نفسها على مدى الأسبوع الميلادي', _weekDays),
+        _reportTile(context, 'تقرير شهري', 'الشهر الميلادي كاملًا + نصائح للمخزون', _monthDays),
       ]),
     ),
   );
@@ -14681,7 +14705,7 @@ class _ReportViewPageState extends State<ReportViewPage> {
   String bestName = '';
   double bestQty = 0;
 
-  String get _title => widget.days == 0 ? 'تقرير يومي' : (widget.days == 7 ? 'تقرير آخر ٧ أيام' : 'تقرير شهري');
+  String get _title => widget.days == 0 ? 'تقرير يومي' : (widget.days <= 7 ? 'تقرير أسبوعي' : 'تقرير شهري');
 
   @override void initState() { super.initState(); load(); }
 
@@ -14795,7 +14819,7 @@ class _ReportViewPageState extends State<ReportViewPage> {
     } else {
       out.addAll([
         _row('بعت بـ', _money(sold)),
-        _row('أرباحك في ٣٠ يوم', _money(profit)),
+        _row('أرباحك في الشهر', _money(profit)),
         _row('المصروفات', _money(expenses)),
         _row('الصافي بعد المصروفات', _money(profit - expenses)),
         _row('اشتريت بـ', _money(bought)),
