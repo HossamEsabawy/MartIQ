@@ -6290,11 +6290,11 @@ class SyncService {
   static Timer? _pullTick;
   static bool _tickBusy = false;
 
-  /// سحب دوري خفيف كل ٦٠ ثانية وهو في المقدمة — شبكة أمان لو الاشتراك اللحظي مات.
+  /// سحب دوري خفيف كل ١٥ ثانية وهو في المقدمة — شبكة أمان لو الاشتراك اللحظي مات.
   /// لو سحب سابق لسه شغال بيتخطى الدورة (مفيش تراكم).
   static void startPullTick() {
     if (_pullTick != null) return;
-    _pullTick = Timer.periodic(const Duration(seconds: 60), (_) async {
+    _pullTick = Timer.periodic(const Duration(seconds: 15), (_) async {
       if (paused || running || _tickBusy) return;
       final client = Supabase.instance.client;
       if (client.auth.currentUser == null) return;
