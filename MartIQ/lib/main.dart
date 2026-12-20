@@ -3755,6 +3755,12 @@ class ShopDb {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// تعارض معروف ومؤجل (مرحلة حل التعارض — مش 3.3.0):
+  /// صف محلي dirty = 1 ووصل من السيرفر deleted = true → الحذف مبيتطبقش، التعديل المحلي
+  /// بيكسب، ولما الصف يترفع بيطلع بـdeleted = false فبيرجّع الصف على كل الأجهزة.
+  /// ده مقصود دلوقتي (قاعدة: تعديل محلي لسه ما اترفعش ميتلغيش)، والمطلوب بعدين:
+  /// يتحفظ كتعارض، يظهر للمستخدم، ويختار: احتفظ بتعديلي (الصف يرجع) ولا اقبل الحذف.
+  /// متصلحهاش هنا من غير قرار المستخدم.
   Future<void> applyRemoteRow(String table, Map<String, dynamic> r, List<String> fields, {DatabaseExecutor? exec}) async {
     final d = exec ?? db;
     final sid = '${r['id']}';
