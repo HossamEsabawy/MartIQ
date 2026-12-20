@@ -17,6 +17,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:workmanager/workmanager.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 /// لوحة ألوان واحدة للتطبيق، نسخة فاتحة ونسخة داكنة.
 /// الوضع الداكن مبني على طبقات: قاعدة أغمق، وبطاقات أفتح منها درجة، وحقول ونوافذ أفتح درجة كمان.
@@ -345,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.18';
+const appVersion = '3.1.19';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -2676,6 +2677,18 @@ Future<void> ensureSyncColumns(Database d) async {
   await ensureReturnsTable(d);
   await ensurePartyTables(d);
   await ensureSourceTable(d);
+  await ensureBarcodeTable(d);
+}
+
+/// جدول الباركودات: باركود ← كود الصنف. الباركود اسم بديل للبحث، والكود الرباعي هو المفتاح.
+Future<void> ensureBarcodeTable(Database d) async {
+  await d.execute('CREATE TABLE IF NOT EXISTS product_barcodes(barcode TEXT PRIMARY KEY, product_code TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT, local_id INTEGER, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0)');
+  final bcols = await d.rawQuery('PRAGMA table_info(product_barcodes)');
+  final bnames = bcols.map((c) => '${c['name']}').toSet();
+  if (!bnames.contains('local_id')) await d.execute('ALTER TABLE product_barcodes ADD COLUMN local_id INTEGER');
+  if (!bnames.contains('dirty')) await d.execute('ALTER TABLE product_barcodes ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1');
+  if (!bnames.contains('deleted')) await d.execute('ALTER TABLE product_barcodes ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+  await d.execute('CREATE INDEX IF NOT EXISTS idx_barcode_product ON product_barcodes(product_code)');
 }
 
 /// جدول «مصدري»: كود المصدر ومقابله اسم الصنف. بيتعبى يدوي، والبحث فيه واحد
@@ -2897,13 +2910,14 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 7,
+  Future<Database> _openDb(String path) => openDatabase(path, version: 8,
     onCreate: (d, v) => createMartiqSchema(d),
     onUpgrade: (d, old, current) async {
       if (old < 2) {
         await d.execute('CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL)');
       }
       await ensureSyncColumns(d);
+      if (old < 8) await ensureBarcodeTable(d);
     });
 
   /// نفس صيغة accountScopedKey بس بالمفتاح اللي معانا مش من الجلسة.
@@ -3312,6 +3326,82 @@ class ShopDb {
         await db.insert('source_products', {'source_code': code, 'product_name': '${m['product_name'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
       } else {
         await db.update('source_products', {'product_name': '${m['product_name'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'source_code = ?', whereArgs: [code]);
+      }
+    }
+  }
+
+  // ── الباركود ────────────────────────────────────────────────
+  /// بيبني الباركود للبحث: أرقام بس، والمسافات بتتشال.
+  static String normBarcode(String raw) => raw.replaceAll(RegExp(r'[^0-9]'), '');
+
+  /// الصنف المرتبط بباركود، أو null لو الباركود مش متسجل.
+  Future<Map<String, Object?>?> productByBarcode(String raw) async {
+    final b = normBarcode(raw);
+    if (b.isEmpty) return null;
+    final rows = await db.rawQuery(
+      'SELECT p.* FROM product_barcodes b JOIN products p ON p.code = b.product_code '
+      'WHERE b.barcode = ? AND b.deleted = 0 AND p.deleted = 0 LIMIT 1', [b]);
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  /// صاحب الباركود دلوقتي (كود الصنف) — بيتستخدم في تنبيه التكرار.
+  Future<String?> barcodeOwner(String raw) async {
+    final b = normBarcode(raw);
+    if (b.isEmpty) return null;
+    final rows = await db.query('product_barcodes', columns: ['product_code'], where: 'barcode = ? AND deleted = 0', whereArgs: [b], limit: 1);
+    return rows.isEmpty ? null : '${rows.first['product_code']}';
+  }
+
+  /// بيربط باركود بصنف. لو الباركود كان مربوط بصنف تاني، الربط بيتغيّر (المستخدم وافق).
+  Future<void> saveBarcode(String raw, String productCode) async {
+    _ensureWritable();
+    final b = normBarcode(raw);
+    final code = productCode.trim();
+    if (b.length < 6 || b.length > 32 || code.isEmpty) throw Exception('تحقق من الباركود وكود الصنف');
+    final now = DateTime.now().toIso8601String();
+    final rows = await db.query('product_barcodes', where: 'barcode = ?', whereArgs: [b], limit: 1);
+    if (rows.isEmpty) {
+      await db.insert('product_barcodes', {'barcode': b, 'product_code': code, 'created_at': now, 'updated_at': now, 'local_id': DateTime.now().microsecondsSinceEpoch, 'dirty': 1, 'deleted': 0});
+    } else {
+      await db.update('product_barcodes', {'product_code': code, 'updated_at': now, 'dirty': 1, 'deleted': 0}, where: 'barcode = ?', whereArgs: [b]);
+    }
+    bumpDataRevision();
+  }
+
+  /// باركودات صنف معيّن.
+  Future<List<String>> barcodesFor(String productCode) async {
+    final rows = await db.query('product_barcodes', columns: ['barcode'], where: 'product_code = ? AND deleted = 0', whereArgs: [productCode.trim()], orderBy: 'barcode ASC');
+    return rows.map((r) => '${r['barcode']}').toList();
+  }
+
+  /// مزامنة الباركودات: upsert على (user_id, barcode)، والقراءة على الدوام من المحلي.
+  Future<void> syncProductBarcodes(dynamic client, String userId) async {
+    final dirtyRows = await db.query('product_barcodes', where: 'dirty = 1', limit: 300);
+    for (final row in dirtyRows) {
+      final payload = <String, dynamic>{
+        'user_id': userId,
+        'barcode': '${row['barcode']}',
+        'product_code': '${row['product_code']}',
+        'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
+        'deleted': (row['deleted'] as int? ?? 0) == 1,
+        'updated_at': '${row['updated_at'] ?? row['created_at']}',
+      };
+      await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
+      await db.update('product_barcodes', {'dirty': 0}, where: 'barcode = ?', whereArgs: ['${row['barcode']}']);
+    }
+    final remote = await client.from('product_barcodes').select('barcode, product_code, updated_at, deleted').eq('user_id', userId);
+    for (final r in (remote as List)) {
+      final m = Map<String, dynamic>.from(r as Map);
+      final b = '${m['barcode']}'.trim();
+      if (b.isEmpty) continue;
+      final local = await db.query('product_barcodes', where: 'barcode = ?', whereArgs: [b], limit: 1);
+      if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
+      final now = DateTime.now().toIso8601String();
+      final del = m['deleted'] == true ? 1 : 0;
+      if (local.isEmpty) {
+        await db.insert('product_barcodes', {'barcode': b, 'product_code': '${m['product_code'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
+      } else {
+        await db.update('product_barcodes', {'product_code': '${m['product_code'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'barcode = ?', whereArgs: [b]);
       }
     }
   }
@@ -6548,6 +6638,7 @@ class SyncService {
       AccountStore.instance.bumpRevision();
       try {
         await db.syncSourceProducts(client, user.id);
+        try { await db.syncProductBarcodes(client, user.id); } catch (e) { logIt('MartIQ barcode sync: $e'); }
       } catch (e) {
         logIt('MartIQ source_products sync: $e'); // متوقفش باقي المزامنة
       }
@@ -7612,6 +7703,58 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
       ]))),
     ));
   }
+}
+
+/// شاشة مسح الباركود: كاميرا كاملة، بترجع نص الباركود، أو null لو المستخدم قفل.
+class BarcodeScanPage extends StatefulWidget {
+  const BarcodeScanPage({super.key});
+  @override State<BarcodeScanPage> createState() => _BarcodeScanPageState();
+}
+
+class _BarcodeScanPageState extends State<BarcodeScanPage> {
+  final MobileScannerController _c = MobileScannerController(formats: const [BarcodeFormat.ean13, BarcodeFormat.ean8, BarcodeFormat.code128, BarcodeFormat.code39, BarcodeFormat.upcA, BarcodeFormat.upcE, BarcodeFormat.itf]);
+  bool _done = false;
+
+  @override void dispose() { _c.dispose(); super.dispose(); }
+
+  void _hit(String raw) {
+    final code = ShopDb.normBarcode(raw);
+    if (code.isEmpty || _done) return;
+    _done = true;
+    Navigator.pop(context, code);
+  }
+
+  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+    backgroundColor: const Color(0xFF101619),
+    body: SafeArea(child: Column(children: [
+      Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 6), child: Row(children: [
+        IconButton(tooltip: 'إلغاء', icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+        const Spacer(),
+        const Text('مسح باركود', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
+        const Spacer(),
+        IconButton(tooltip: 'الإضاءة', icon: const Icon(Icons.flashlight_on_outlined, color: Colors.white70), onPressed: () => _c.toggleTorch()),
+      ])),
+      Expanded(child: Center(child: SizedBox(width: 260, height: 170, child: Stack(children: [
+        MobileScanner(
+          controller: _c,
+          errorBuilder: (ctx, err, child) => Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(
+            'الكاميرا غير متاحة. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف ثم حاول مرة أخرى.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.7)))),
+          onDetect: (capture) {
+            for (final b in capture.barcodes) {
+              final v = b.rawValue ?? '';
+              if (v.trim().isNotEmpty) { _hit(v); return; }
+            }
+          },
+        ),
+        Positioned.fill(child: IgnorePointer(child: Container(decoration: BoxDecoration(border: Border.all(color: Colors.white24), borderRadius: BorderRadius.circular(18))))),
+        Align(alignment: Alignment.center, child: IgnorePointer(child: Container(height: 2, margin: const EdgeInsets.symmetric(horizontal: 18), color: sage.withValues(alpha: .8)))),
+      ])))),
+      const Padding(padding: EdgeInsets.fromLTRB(16, 18, 16, 8), child: Text('وجّه الكاميرا نحو الباركود', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
+      const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 22), child: Text('يعمل دون إنترنت، ويطلب إذن الكاميرا في المرة الأولى فقط.', style: TextStyle(color: Colors.white54, fontSize: 11.5))),
+    ])),
+  ));
 }
 
 /// غلاف التطبيق: القفل بيترسم فوق الـNavigator نفسه، فأي صفحة مفتوحة (تقارير، فورم منتج،
@@ -11873,6 +12016,51 @@ class _StockPageState extends State<StockPage> {
   void _toast(String m) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(m))); }
 
   String _srcCodeErr = '';
+  /// زر «امسح» اللي جوه الخانة.
+  Widget _scanChip(VoidCallback onTap, {bool compact = false}) => IconButton(
+    tooltip: 'مسح باركود',
+    padding: EdgeInsets.zero,
+    constraints: BoxConstraints(minWidth: compact ? 28 : 34, minHeight: compact ? 28 : 34),
+    icon: Icon(Icons.qr_code_scanner, size: compact ? 17 : 19, color: sage),
+    onPressed: onTap,
+  );
+
+  /// بيفتح شاشة المسح ويرجع الباركود (أو null).
+  Future<String?> _scanBarcode() async {
+    try {
+      final r = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const BarcodeScanPage()));
+      return (r == null || r.trim().isEmpty) ? null : r.trim();
+    } catch (e) {
+      logIt('MartIQ scan open: $e');
+      return null;
+    }
+  }
+
+  /// مسح من تاب «كود المنتج»: بيملّي خانة كود المصدر بالكود الرباعي من جدول الترجمة.
+  Future<void> _scanForSource() async {
+    final b = await _scanBarcode();
+    if (b == null || !mounted) return;
+    final owner = await ShopDb.instance.barcodeOwner(b);
+    if (!mounted) return;
+    if (owner != null && owner.isNotEmpty) {
+      setState(() { srcCode.text = owner; _srcCodeErr = ''; });
+      await _lookupSource(owner);
+      return;
+    }
+    final add = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      backgroundColor: card,
+      titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
+      contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
+      title: const Text('الصنف غير مسجّل'),
+      content: Text('الباركود $b غير مرتبط بأي صنف. هل تريد إضافته من تبويب المخزون؟'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: const Text('إضافة صنف')),
+      ],
+    ));
+    if (add == true && mounted) setState(() => mode = 0);
+  }
+
   Future<void> _addSource() async {
     final strictSrc = codes4Only.value;
     if (strictSrc ? !newCodeOk(srcCode.text) : !codeIsDigits(srcCode.text)) {
@@ -11987,7 +12175,10 @@ class _StockPageState extends State<StockPage> {
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
         child: Row(children: [
-          Expanded(flex: 5, child: TextField(controller: srcCode, keyboardType: TextInputType.number, inputFormatters: codeFieldFormatters(max4: true), onChanged: (v) => setState(() => _srcCodeErr = (v.trim().isEmpty || (codes4Only.value ? newCodeOk(v) : codeIsDigits(v))) ? '' : (codes4Only.value ? newCodeMsg : codeDigitsMsg)), decoration: InputDecoration(hintText: 'كود المصدر', hintStyle: const TextStyle(fontSize: 11.5), errorText: _srcCodeErr.isEmpty ? null : _srcCodeErr, errorStyle: TextStyle(fontSize: 10, color: danger), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: srcCode.text.isEmpty ? null : IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 28, minHeight: 28), icon: const Icon(Icons.close, size: 15), onPressed: () { srcCode.clear(); setState(() {}); }), suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)), onSubmitted: _lookupSource)),
+          Expanded(flex: 5, child: TextField(controller: srcCode, keyboardType: TextInputType.number, inputFormatters: codeFieldFormatters(max4: true), onChanged: (v) => setState(() => _srcCodeErr = (v.trim().isEmpty || (codes4Only.value ? newCodeOk(v) : codeIsDigits(v))) ? '' : (codes4Only.value ? newCodeMsg : codeDigitsMsg)), decoration: InputDecoration(hintText: 'كود المصدر', hintStyle: const TextStyle(fontSize: 11.5), errorText: _srcCodeErr.isEmpty ? null : _srcCodeErr, errorStyle: TextStyle(fontSize: 10, color: danger), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+  _scanChip(_scanForSource, compact: true),
+  if (srcCode.text.isNotEmpty) IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 28, minHeight: 28), icon: const Icon(Icons.close, size: 15), onPressed: () { srcCode.clear(); setState(() {}); }),
+]), suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)), onSubmitted: _lookupSource)),
           const SizedBox(width: 6),
           Expanded(flex: 5, child: TextField(controller: srcName, onChanged: (_) => setState(() {}), decoration: InputDecoration(hintText: 'اسم الصنف', hintStyle: const TextStyle(fontSize: 11.5), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: srcName.text.isEmpty ? null : IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 28, minHeight: 28), icon: const Icon(Icons.close, size: 15), onPressed: () { srcName.clear(); setState(() {}); }), suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)))),
           const SizedBox(width: 6),
@@ -12497,6 +12688,13 @@ class _InventoryPageState extends State<InventoryPage> {
       await ShopDb.instance.upsertStock(code: sku, name: nameToWrite, qty: addQty, purchaseCost: addCost, salePrice: addPrice);
       final ok = await _addedFor(sku, before + addQty);
       if (!ok) { _addedFail(); return; }
+      // الباركود اللي اتقرأ بيتسجل مع الصنف اللي اتضاف
+      if (_pendingBarcode.isNotEmpty) {
+        try {
+          await ShopDb.instance.saveBarcode(_pendingBarcode, sku);
+          _pendingBarcode = '';
+        } catch (e) { logIt('MartIQ barcode save: $e'); }
+      }
       code.clear(); name.clear(); qty.clear(); cost.clear(); price.clear();
       _nameAuto = false;
       await refresh();
@@ -12673,7 +12871,7 @@ class _InventoryPageState extends State<InventoryPage> {
   /// أيقونة سكان شكلية — ديكور بس، مش مربوطة بأي وظيفة ولا كاميرا.
   Widget _scanIcon() => Padding(padding: const EdgeInsets.only(left: 8, right: 2), child: Icon(Icons.qr_code_scanner, size: 17, color: muted));
 
-  Widget _barField(TextEditingController c, String hint, {bool number = false, bool scan = false, bool max4 = false, ValueChanged<String>? onChanged, String? errorText}) => TextField(
+  Widget _barField(TextEditingController c, String hint, {bool number = false, bool scan = false, bool max4 = false, ValueChanged<String>? onChanged, String? errorText, VoidCallback? onScan}) => TextField(
     controller: c,
     onChanged: onChanged,
     style: const TextStyle(fontSize: 13.5),
@@ -12689,13 +12887,24 @@ class _InventoryPageState extends State<InventoryPage> {
       isDense: true,
       prefixIcon: scan ? _scanIcon() : null,
       prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      suffixIcon: onScan == null ? null : _scanChip(onScan, compact: true),
+      suffixIconConstraints: onScan == null ? null : const BoxConstraints(minWidth: 30, minHeight: 30),
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 15),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
     ),
   );
 
+  /// زر «امسح» اللي جوه الخانة: مساحة ثابتة فمايزحش الكلام.
+  Widget _scanChip(VoidCallback onTap, {bool compact = false}) => IconButton(
+    tooltip: 'مسح باركود',
+    padding: EdgeInsets.zero,
+    constraints: BoxConstraints(minWidth: compact ? 30 : 34, minHeight: compact ? 30 : 34),
+    icon: Icon(Icons.qr_code_scanner, size: compact ? 17 : 19, color: sage),
+    onPressed: onTap,
+  );
+
   /// خانة في كارت البيع/المرتجع: نفس شكل الصورة اللي بعتها المستخدم.
-  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, String? errorText, ValueChanged<String>? onChanged}) => TextField(
+  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, String? errorText, ValueChanged<String>? onChanged, VoidCallback? onScan}) => TextField(
     controller: c,
     onChanged: onChanged,
     style: const TextStyle(fontSize: 13.5),
@@ -12711,6 +12920,8 @@ class _InventoryPageState extends State<InventoryPage> {
       isDense: true,
       prefixIcon: icon == null ? null : Icon(icon, size: 19, color: muted),
       prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      suffixIcon: onScan == null ? null : _scanChip(onScan),
+      suffixIconConstraints: onScan == null ? null : const BoxConstraints(minWidth: 40, minHeight: 40),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
@@ -12720,7 +12931,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
   /// كارت البيع: كارت واحد — كود الصنف، اسم الصنف، الكمية والسعر جنب بعض، وزرار بيع بعرض الكارت.
   Widget _saleBar() => MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    _cardField(saleCode, 'كود الصنف', icon: Icons.qr_code_scanner, max4: true, errorText: _saleCodeErr.isEmpty ? null : _saleCodeErr, onChanged: _onSaleCodeChanged),
+    _cardField(saleCode, 'كود الصنف', icon: Icons.qr_code_scanner, max4: true, errorText: _saleCodeErr.isEmpty ? null : _saleCodeErr, onChanged: _onSaleCodeChanged, onScan: _scanForSale),
     const SizedBox(height: 10),
     _cardField(saleName, 'اسم الصنف', icon: Icons.inventory_2_outlined, onChanged: _onSaleNameChanged),
     const SizedBox(height: 10),
@@ -12737,6 +12948,89 @@ class _InventoryPageState extends State<InventoryPage> {
     )),
   ]));
 
+  /// الباركود اللي اتقرأ ومستني يتسجل مع الصنف الجديد.
+  String _pendingBarcode = '';
+
+  /// بيفتح شاشة المسح ويرجع الباركود (أو null).
+  Future<String?> _scanBarcode() async {
+    try {
+      final r = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const BarcodeScanPage()));
+      return (r == null || r.trim().isEmpty) ? null : r.trim();
+    } catch (e) {
+      logIt('MartIQ scan open: $e');
+      return null;
+    }
+  }
+
+  /// مسح من كارت البيع: لو الباركود معروف بيفتح الصنف بكوده، ولو مش معروف بيسأل يضيفه.
+  Future<void> _scanForSale() async {
+    final b = await _scanBarcode();
+    if (b == null || !mounted) return;
+    final p = await ShopDb.instance.productByBarcode(b);
+    if (!mounted) return;
+    if (p != null) {
+      final c = '${p['code']}';
+      setState(() { saleCode.text = c; saleName.text = '${p['name']}'; _saleItemName = '${p['name']}'; _saleCodeErr = ''; });
+      await _onSaleCodeChanged(c);
+      return;
+    }
+    final add = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      backgroundColor: card,
+      titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
+      contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
+      title: const Text('الصنف غير مسجّل'),
+      content: Text('الباركود $b غير مرتبط بأي صنف في المخزون. هل تريد إضافته الآن؟'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: const Text('إضافة صنف')),
+      ],
+    ));
+    if (add == true && mounted) {
+      setState(() => _pendingBarcode = b);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('تم تسجيل الباركود — أكمل الاسم والسعر في «إضافة صنف»')));
+    }
+  }
+
+  /// مسح من بار الإضافة: باركود معروف بيملّي كود الصنف واسمه (يعني بنزوّد عليه)،
+  /// وباركود جديد بيتسجل مع الصنف اللي هيتضاف.
+  Future<void> _scanForAdd() async {
+    final b = await _scanBarcode();
+    if (b == null || !mounted) return;
+    final hit = await ShopDb.instance.productByBarcode(b);
+    if (!mounted) return;
+    if (hit != null) {
+      final c = '${hit['code']}';
+      setState(() {
+        code.text = c;
+        name.text = '${hit['name']}';
+        _nameAuto = false;
+        _pendingBarcode = b;
+        _codeErr = '';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text('الباركود مرتبط بـ «${hit['name']}» وستُضاف الكمية إليه')));
+      return;
+    }
+    final owner = await ShopDb.instance.barcodeOwner(b);
+    if (!mounted) return;
+    if (owner != null && owner.isNotEmpty) {
+      final row = rows.where((r) => '${r['code']}' == owner).toList();
+      final nm = row.isEmpty ? '' : '${row.first['name']}';
+      final go = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        backgroundColor: card,
+        titleTextStyle: TextStyle(color: danger, fontSize: 16.5, fontWeight: FontWeight.w800),
+        contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
+        title: const Text('الباركود مستخدم من قبل'),
+        content: Text('الباركود $b مرتبط بـ «${nm.isEmpty ? owner : nm}» — كود $owner. إذا أكملت، سيتم تغيير الربط إلى الصنف الجديد.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: Colors.white), child: const Text('استبدال الربط')),
+        ],
+      ));
+      if (go != true) return;
+    }
+    if (mounted) setState(() => _pendingBarcode = b);
+  }
+
   /// بار إضافة المخزون: بلوك من سطرين — (الكود بأيقونة سكان ديكور + الصنف)، ثم (الكمية + الشراء + البيع + إضافة).
   Widget _addBar() => Padding(
     padding: const EdgeInsets.only(top: 10),
@@ -12750,9 +13044,18 @@ class _InventoryPageState extends State<InventoryPage> {
           const SizedBox(width: 8),
           Expanded(child: Text('إضافة صنف', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: navy))),
         ]),
+        if (_pendingBarcode.isNotEmpty) Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(children: [
+            Icon(Icons.qr_code_2, size: 16, color: sage),
+            const SizedBox(width: 6),
+            Expanded(child: Text(_pendingBarcode, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: navy, letterSpacing: .6))),
+            InkWell(onTap: () => setState(() => _pendingBarcode = ''), child: Padding(padding: const EdgeInsets.all(4), child: Icon(Icons.close, size: 15, color: muted))),
+          ]),
+        ),
         const SizedBox(height: 8),
         Row(children: [
-          Expanded(flex: 4, child: _barField(code, 'الكود', scan: true, max4: true, errorText: _codeErr.isEmpty ? null : _codeErr, onChanged: (v) { setState(() => _checkCode(code, (e) => _codeErr = e, newCode: true)); if (codeIsDigits(v) || v.trim().isEmpty) _fillNameFromSource(v); })),
+          Expanded(flex: 4, child: _barField(code, 'الكود', scan: true, max4: true, onScan: _scanForAdd, errorText: _codeErr.isEmpty ? null : _codeErr, onChanged: (v) { setState(() => _checkCode(code, (e) => _codeErr = e, newCode: true)); if (codeIsDigits(v) || v.trim().isEmpty) _fillNameFromSource(v); })),
           const SizedBox(width: 6),
           Expanded(flex: 6, child: _barField(name, 'الصنف', onChanged: (_) => _nameAuto = false)),
         ]),
