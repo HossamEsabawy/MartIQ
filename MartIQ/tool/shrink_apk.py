@@ -39,6 +39,21 @@ def patch(path):
                       '            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"')
         s = s[:rel.start()] + inject + s[rel.start() + len("release {"):]
 
+    # 2b) AGP 9 مابيطبّقش abiFilters على مكتبات الـAAR الجاهزة، فبنشيل باقي المعماريات وقت التغليف
+    if "jniLibs" not in s:
+        if kts:
+            pkg = ('    packaging {\n'
+                   '        jniLibs { excludes += listOf("lib/x86_64/**", "lib/armeabi-v7a/**") }\n'
+                   '    }\n')
+        else:
+            pkg = ('    packagingOptions {\n'
+                   '        jniLibs { excludes += ["lib/x86_64/**", "lib/armeabi-v7a/**"] }\n'
+                   '    }\n')
+        i = s.find("android {")
+        if i >= 0:
+            j = s.find("\n", i) + 1
+            s = s[:j] + pkg + s[j:]
+
     # 3) لغات الواجهة: عربي وإنجليزي بس
     if "localeFilters" not in s and "resourceConfigurations" not in s:
         if kts:
@@ -78,7 +93,7 @@ def main():
             out = patch(path)
             sys.stdout.write(out)
             print("\n--- patched:", path)
-            ok = all(k in out for k in ("abiFilters", "MinifyEnabled", "localeFilters"))
+            ok = all(k in out for k in ("abiFilters", "MinifyEnabled", "localeFilters", "jniLibs"))
             print("--- checks:", ok)
             return 0 if ok else 1
     print("no android build file found")
