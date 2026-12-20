@@ -3367,7 +3367,6 @@ class ShopDb {
         'product_name': '${row['product_name']}',
         'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
         'deleted': (row['deleted'] as int? ?? 0) == 1,
-        'updated_at': '${row['updated_at'] ?? row['created_at']}',
       };
       await client.from('source_products').upsert(payload, onConflict: 'user_id,source_code');
       await db.update('source_products', {'dirty': 0}, where: 'source_code = ?', whereArgs: ['${row['source_code']}']);
@@ -3458,7 +3457,6 @@ class ShopDb {
         'product_code': '${row['product_code']}',
         'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
         'deleted': (row['deleted'] as int? ?? 0) == 1,
-        'updated_at': '${row['updated_at'] ?? row['created_at']}',
       };
       await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
       await db.update('product_barcodes', {'dirty': 0}, where: 'barcode = ?', whereArgs: ['${row['barcode']}']);
@@ -6186,39 +6184,124 @@ class SyncService {
     return m.contains('permission denied') || m.contains('42501') || m.contains('row-level security') || m.contains('jwt expired') || m.contains('pgrst301');
   }
 
-  static RealtimeChannel? _stockChannel;
-  static Timer? _stockTimer;
+  static RealtimeChannel? _syncChannel;
+  static String? _syncChannelUid;
+  static Timer? _realtimeRetry;
+  static int _realtimeBackoff = 2;
+  static final Map<String, Timer> _pullDebounce = {};
 
-  /// في الموديل الجديد بس: اشتراك لحظي على products وsales + مؤقت 15 ثانية بياخد الأصناف بس.
-  static void startServerStockWatch() {
-    if (!AccountStore.instance.stockServer) return;
-    stopServerStockWatch();
+  /// اشتراك لحظي على التسع جداول: أي تغيير → سحب جزئي للجدول ده بس بعد ثانية.
+  static void startRealtimeWatch() {
     final client = Supabase.instance.client;
     final uid = client.auth.currentUser?.id;
     if (uid == null) return;
+    if (_syncChannel != null && _syncChannelUid == uid) return;
+    _realtimeRetry?.cancel();
+    _realtimeRetry = null;
+    try { _syncChannel?.unsubscribe(); } catch (_) {}
+    _syncChannel = null;
+    _syncChannelUid = uid;
     try {
-      _stockChannel = client.channel('martiq-stock-$uid')
-          .onPostgresChanges(
-            event: PostgresChangeEvent.all,
-            schema: 'public',
-            table: 'products',
-            filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'user_id', value: uid),
-            callback: (_) => pullProductsOnly(),
-          )
-          // sales اتشال من realtime publication — التحديث بييجي من السحب مش من البث
-          .subscribe();
-      _stockTimer = Timer.periodic(const Duration(seconds: 15), (_) => pullProductsOnly());
+      var ch = client.channel('martiq-sync-$uid');
+      for (final table in ShopDb.syncTables) {
+        ch = ch.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: table,
+          filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'user_id', value: uid),
+          callback: (_) => _scheduleTablePull(table),
+        );
+      }
+      _syncChannel = ch.subscribe((status, error) {
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          _realtimeBackoff = 2;
+          logIt('MartIQ realtime: subscribed');
+          return;
+        }
+        if (status == RealtimeSubscribeStatus.channelError ||
+            status == RealtimeSubscribeStatus.closed ||
+            status == RealtimeSubscribeStatus.timedOut) {
+          logIt('MartIQ realtime: $status $error');
+          _scheduleRealtimeRetry();
+        }
+      });
     } catch (e) {
-      logIt('MartIQ stock watch: $e');
+      logIt('MartIQ realtime watch: $e');
+      _scheduleRealtimeRetry();
     }
   }
 
-  static void stopServerStockWatch() {
-    try { _stockChannel?.unsubscribe(); } catch (_) {}
-    _stockChannel = null;
-    _stockTimer?.cancel();
-    _stockTimer = null;
+  /// إعادة الاشتراك بـbackoff (٢، ٤، ٨، ١٦، ٣٠ ثانية — سقف ٣٠).
+  static void _scheduleRealtimeRetry() {
+    if (_realtimeRetry != null) return;
+    final delay = Duration(seconds: _realtimeBackoff);
+    _realtimeBackoff = (_realtimeBackoff * 2).clamp(2, 30);
+    _realtimeRetry = Timer(delay, () {
+      _realtimeRetry = null;
+      try { _syncChannel?.unsubscribe(); } catch (_) {}
+      _syncChannel = null;
+      _syncChannelUid = null;
+      startRealtimeWatch();
+    });
   }
+
+  /// ثانية بعد آخر حدث على الجدول: سحب جزئي للجدول ده بس.
+  static void _scheduleTablePull(String table) {
+    _pullDebounce[table]?.cancel();
+    _pullDebounce[table] = Timer(const Duration(seconds: 1), () {
+      _pullDebounce.remove(table);
+      unawaited(pullTableNow(table));
+    });
+  }
+
+  /// سحب جزئي لجدول واحد (من علامته) — بيرجع بعد ما الشاشات تتحدث.
+  static Future<void> pullTableNow(String table) async {
+    if (paused) return;
+    if (running) {
+      // مزامنة كاملة شغالة: منسيبش الحدث يضيع — نعيد المحاولة بعد ما تخلص
+      _pullDebounce[table]?.cancel();
+      _pullDebounce[table] = Timer(const Duration(seconds: 3), () {
+        _pullDebounce.remove(table);
+        unawaited(pullTableNow(table));
+      });
+      return;
+    }
+    final client = Supabase.instance.client;
+    if (client.auth.currentUser == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final failed = <String>[];
+      final mark = await _pullTable(client, ShopDb.instance, prefs, table, failed: failed);
+      if (mark != null && failed.isEmpty) {
+        AccountStore.instance.bumpRevision();
+        try { await ensureOrderNumbers(ShopDb.instance.db); } catch (_) {}
+      }
+    } catch (e) {
+      logIt('MartIQ realtime pull $table: $e');
+    }
+  }
+
+  static void stopRealtimeWatch() {
+    _realtimeRetry?.cancel();
+    _realtimeRetry = null;
+    for (final t in _pullDebounce.values) { t.cancel(); }
+    _pullDebounce.clear();
+    try { _syncChannel?.unsubscribe(); } catch (_) {}
+    _syncChannel = null;
+    _syncChannelUid = null;
+  }
+
+  /// رجوع التطبيق للمقدمة: اشتراك جديد + سحب جزئي لكل جدول (اللي فات وقت القطع).
+  static void resumeRealtime() {
+    startRealtimeWatch();
+    for (final table in ShopDb.syncTables) {
+      unawaited(pullTableNow(table));
+    }
+  }
+
+  // الأسماء القديمة — الصفحات بتناديها.
+  static void startServerStockWatch() => startRealtimeWatch();
+  static void stopServerStockWatch() => stopRealtimeWatch();
 
   /// سحب الأصناف بس (رخيص) — من الاشتراك اللحظي أو المؤقت.
   static Future<void> pullProductsOnly() async {
@@ -6296,26 +6379,34 @@ class SyncService {
     return m.contains('duplicate key') || m.contains('23505');
   }
 
-  /// سحب جداول السحابة من لحظة معينة. بيرجع أحدث updated_at اتشال.
-  /// لو جدول فشل بيتسجل في failed والسحب بيكمل الباقي.
-  static Future<String> _pullTables(dynamic client, ShopDb db, SharedPreferences prefs, String from, List<String> failed) async {
+  /// علامة السحب لكل جدول: آخر updated_at جاي من السيرفر واتطبق فعلاً.
+  static String _pullMarkKey(String table) => accountScopedKey('last_pull_$table');
+  static const String _pullEpoch = '1970-01-01T00:00:00.000Z';
+
+  /// سحب جدول واحد من علامته. بيرجع العلامة الجديدة، أو null لو فشل.
+  /// [full] = من الأول خالص (أول مزامنة بعد الترقية، أو شبكة الأمان الأسبوعية).
+  static Future<String?> _pullTable(dynamic client, ShopDb db, SharedPreferences prefs, String table,
+      {bool full = false, List<String>? failed}) async {
+    final key = _pullMarkKey(table);
+    final from = full ? _pullEpoch : (prefs.getString(key) ?? _pullEpoch);
     var newest = from;
-    for (final table in ShopDb.syncTables) {
-      var offset = 0;
-      while (true) {
+    var offset = 0;
+    while (true) {
       List<dynamic> data;
       try {
-        // عقد الأرشيف: السحب من غير أي فلتر تاريخ. السيرفر نفسه محدود بـ٩٠ يوم،
-        // وفيه صفوف قديمة فاضلة عنده (اللي ليها مرتجع حديث) كان الفلتر هيضيّعها.
-        data = await client.from(table).select().order('updated_at', ascending: true).range(offset, offset + 499);
+        // gte مش gt: ممكن أكتر من صف يبقى ليهم نفس updated_at على الحد، و gt كان هيفوّتهم.
+        // التكرار الناتج مش مشكلة — تطبيق الصف عندنا idempotent.
+        var q = client.from(table).select();
+        if (!full) q = q.gte('updated_at', from);
+        data = await q.order('updated_at', ascending: true).range(offset, offset + 499);
       } catch (e) {
         logIt('MartIQ pull $table failed: $e');
-        if (isAccessGateError(e)) { await AccountStore.instance.blockForInviteAccess(); break; }
-        if (await AccountStore.instance.handleExpiredSession(e)) break;
+        if (isAccessGateError(e)) { await AccountStore.instance.blockForInviteAccess(); }
+        if (await AccountStore.instance.handleExpiredSession(e)) { /* الجلسة انتهت */ }
         AccountStore.instance.notePermissionError(e);
         if (lastErrorDetail.isEmpty) await _rememberError('pull $table', e);
-        if (!failed.contains(table)) failed.add(table);
-        break;
+        if (failed != null && !failed.contains(table)) failed.add(table);
+        return null;
       }
       for (final raw in (data as List)) {
         final row = Map<String, dynamic>.from(raw as Map);
@@ -6339,14 +6430,29 @@ class SyncService {
           logIt('MartIQ apply $table failed: $e');
           AccountStore.instance.notePermissionError(e);
           if (lastErrorDetail.isEmpty) await _rememberError('apply $table', e);
-          if (!failed.contains(table)) failed.add(table);
+          if (failed != null && !failed.contains(table)) failed.add(table);
         }
       }
       if ((data as List).length < 500) break;
       offset += 500;
-      }
     }
+    // علامة في المستقبل معناها ساعة بايظة: نرجّع للصفر عشان السحب الجاي يبقى كامل
+    final parsed = DateTime.tryParse(newest);
+    if (parsed != null && parsed.isAfter(DateTime.now().toUtc().add(const Duration(minutes: 5)))) {
+      logIt('MartIQ pull $table: mark in the future, resetting');
+      await prefs.setString(key, _pullEpoch);
+      return _pullEpoch;
+    }
+    await prefs.setString(key, newest);
     return newest;
+  }
+
+  /// سحب كل الجداول: كامل أو جزئي (كل جدول من علامته).
+  static Future<void> _pullAllTables(dynamic client, ShopDb db, SharedPreferences prefs,
+      {required bool full, List<String>? failed}) async {
+    for (final table in ShopDb.syncTables) {
+      await _pullTable(client, db, prefs, table, full: full, failed: failed);
+    }
   }
 
   /// وقت آخر مزامنة نجحت — بيتستخدم لفاصل مزامنة الرجوع من الخلفية.
@@ -6408,7 +6514,6 @@ class SyncService {
             'id': '${row['sync_id']}',
             'user_id': user.id,
             'created_at': utcIso(row['created_at']),
-            'updated_at': utcIso(row['updated_at'] ?? row['created_at']),
             'deleted': (row['deleted'] as int? ?? 0) == 1,
           };
           if (table == 'sales' || table == 'stock_moves') {
@@ -6676,7 +6781,7 @@ class SyncService {
       // عقد المخزون §10: بعد أي استرجاع، سحب كامل قبل أي رفع
       if (prefs.getBool(accountScopedKey('pending_full_pull')) ?? false) {
         logIt('MartIQ sync: full pull before push (after restore)');
-        final fullNewest = await _pullTables(client, db, prefs, '1970-01-01T00:00:00.000Z', failed);
+        await _pullAllTables(client, db, prefs, full: true, failed: failed);
         if (failed.isNotEmpty) {
           // السحب ما كملش: منرفعش حاجة خالص ونسيب العلامة عشان نعيد المحاولة.
           // بعد ٥ محاولات فاشلة بنفك العلامة عشان الجهاز ما يعلقش أبد في حالة
@@ -6689,7 +6794,9 @@ class SyncService {
           await prefs.setBool(accountScopedKey('pending_full_pull'), false);
           await prefs.remove(accountScopedKey('pending_full_pull_tries'));
         } else {
-          await prefs.setString(accountScopedKey('last_pull'), fullNewest);
+          await prefs.setString(accountScopedKey('last_pull'), DateTime.now().toUtc().toIso8601String());
+          await prefs.setString(accountScopedKey('last_full_pull_at'), DateTime.now().toUtc().toIso8601String());
+          await prefs.setBool(accountScopedKey('pull_marks_ready'), true);
           await prefs.setBool(accountScopedKey('pending_full_pull'), false);
           await prefs.remove(accountScopedKey('pending_full_pull_tries'));
           logIt('MartIQ sync: full pull done, now pushing');
@@ -6697,9 +6804,16 @@ class SyncService {
           if (AccountStore.instance.stockServer) await _claimStockIfSafe(client: client);
         }
       }
-      var lastPull = prefs.getString(accountScopedKey('last_pull')) ?? '1970-01-01T00:00:00.000Z';
-      // لو مفيش أي بيانات محلية، السحب يبقى من الأول خالص مهما كانت علامة آخر سحب
-      if (lastPull != '1970-01-01T00:00:00.000Z') {
+      // 3.3.0: سحب جزئي بعلامة لكل جدول. أول مرة بعد الترقية (أو بعد استرجاع) كامل.
+      var needFull = !(prefs.getBool(accountScopedKey('pull_marks_ready')) ?? false);
+      if (!needFull) {
+        final lastFull = DateTime.tryParse(prefs.getString(accountScopedKey('last_full_pull_at')) ?? '');
+        if (lastFull == null || DateTime.now().difference(lastFull) > const Duration(days: 7)) {
+          needFull = true; // شبكة أمان: سحب كامل مرة كل أسبوع
+          logIt('MartIQ pull: weekly full pull');
+        }
+      }
+      if (!needFull) {
         var localRows = 0;
         for (final t in ShopDb.syncTables) {
           try {
@@ -6708,13 +6822,20 @@ class SyncService {
           } catch (_) {}
         }
         if (localRows == 0) {
-          lastPull = '1970-01-01T00:00:00.000Z';
+          needFull = true;
           logIt('MartIQ pull: local db is empty, doing a full pull');
         }
       }
-      final pullFrom = lastPull;
-      final newest = await _pullTables(client, db, prefs, pullFrom, failed);
-      await prefs.setString(accountScopedKey('last_pull'), newest);
+      await _pullAllTables(client, db, prefs, full: needFull, failed: failed);
+      if (failed.isEmpty) {
+        if (needFull) {
+          await prefs.setBool(accountScopedKey('pull_marks_ready'), true);
+          await prefs.setString(accountScopedKey('last_full_pull_at'), DateTime.now().toUtc().toIso8601String());
+          logIt('MartIQ pull: full pull done');
+        }
+        // العلامة القديمة العامة لسه بتتقرأ في _claimStockIfSafe (بتتأكد إن فيه سحب حصل)
+        await prefs.setString(accountScopedKey('last_pull'), DateTime.now().toUtc().toIso8601String());
+      }
       lastSyncLabel = DateFormat('HH:mm').format(DateTime.now());
       await prefs.setString(accountScopedKey('last_sync_label'), lastSyncLabel);
       // أي صف نزل من السحابة من غير رقم أوردر بياخد رقم قبل ما الصفحات تقرأ
@@ -6759,6 +6880,7 @@ class SyncService {
       // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
       unawaited(syncDevicesRegistry());
       lastSuccessAt = DateTime.now();
+      startRealtimeWatch();
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -8866,7 +8988,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   }
 
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _retryCloud(force: true);
+    if (state == AppLifecycleState.resumed) { _retryCloud(force: true); SyncService.resumeRealtime(); }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive || state == AppLifecycleState.detached || state == AppLifecycleState.hidden) {
       AccountStore.instance.persistInviteClock();
     }
@@ -12901,7 +13023,7 @@ class _InventoryPageState extends State<InventoryPage> {
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))],
     ));
   }
-  @override void dispose() { SyncService.stopServerStockWatch(); AccountStore.instance.revision.removeListener(_onRevision); dataRevision.removeListener(_onDataChanged); refreshTick.removeListener(_onDataChanged); code.dispose(); name.dispose(); qty.dispose(); cost.dispose(); price.dispose(); searchCode.dispose(); searchName.dispose(); saleCode.dispose(); saleName.dispose(); saleQty.dispose(); salePrice.dispose(); for (final n in _nodes) { n.dispose(); } super.dispose(); }
+  @override void dispose() { AccountStore.instance.revision.removeListener(_onRevision); dataRevision.removeListener(_onDataChanged); refreshTick.removeListener(_onDataChanged); code.dispose(); name.dispose(); qty.dispose(); cost.dispose(); price.dispose(); searchCode.dispose(); searchName.dispose(); saleCode.dispose(); saleName.dispose(); saleQty.dispose(); salePrice.dispose(); for (final n in _nodes) { n.dispose(); } super.dispose(); }
   Future<void> lookupCode(String value) async {
     if (value.trim().isEmpty) return;
     final item = await ShopDb.instance.productByCode(value);
