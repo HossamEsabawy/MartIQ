@@ -12109,6 +12109,12 @@ class _StockPageState extends State<StockPage> {
         child: Row(children: [
           Expanded(child: TextField(
             controller: searchCode,
+            keyboardType: TextInputType.number,
+            // الكود أرقام بس، وأربعة أرقام على الأكثر
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(4),
+            ],
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               prefixIcon: const Icon(Icons.qr_code_2),
