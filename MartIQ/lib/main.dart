@@ -14135,8 +14135,9 @@ class _CalculatorPageState extends State<CalculatorPage> {
           ),
           const SizedBox(height: 10),
           _row([_key('÷', action: true), _key('×', action: true), _key('−', action: true), _key('+', action: true)]),
-          _row([_key('7'), _key('8'), _key('9'), _key('C', action: true)]),
-          _row([_key('4'), _key('5'), _key('6'), _key('⌫', action: true)]),
+          // الأرقام من الشمال لليمين ٧ ٨ ٩ / ٤ ٥ ٦ / ١ ٢ ٣ — العلامات مكانها على الشمال
+          _row([_key('9'), _key('8'), _key('7'), _key('C', action: true)]),
+          _row([_key('6'), _key('5'), _key('4'), _key('⌫', action: true)]),
           Expanded(
             flex: 2,
             child: Row(
@@ -14145,7 +14146,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
                 Expanded(
                   flex: 3,
                   child: Column(children: [
-                    _row([_key('1'), _key('2'), _key('3')]),
+                    _row([_key('3'), _key('2'), _key('1')]),
                     _row([_key('0', flex: 2), _key('.')]),
                   ]),
                 ),
