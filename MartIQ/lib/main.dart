@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.2';
+const appVersion = '3.3.1';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -4731,24 +4731,7 @@ class AccountStore {
       await loadInviteState();
     } finally {
       inviteChecked = true;
-      startInviteTimer();
     }
-  }
-
-  Timer? _inviteCheckTimer;
-
-  /// فحص حالة الدعوة كل ٦ ساعات — أونلاين وأوفلاين (أوفلاين: آخر حالة محفوظة).
-  void startInviteTimer() {
-    if (_inviteCheckTimer != null) return;
-    _inviteCheckTimer = Timer.periodic(const Duration(hours: 6), (_) {
-      if (!signedIn) return;
-      recheckInvite();
-    });
-  }
-
-  void stopInviteTimer() {
-    _inviteCheckTimer?.cancel();
-    _inviteCheckTimer = null;
   }
 
   /// بيتأكد من حالة الدعوة مرة واحدة قبل أي واجهة أو مزامنة.
@@ -4759,9 +4742,7 @@ class AccountStore {
 
   /// إعادة فحص كود الدعوة: بعد الرجوع للتطبيق أو بعد أي مزامنة.
   Future<void> recheckInvite() async {
-    if (!signedIn) return;
-    // أوفلاين: بنمشي على آخر حالة محفوظة (fail-closed) — نفس قاعدة الفحص الأونلاين
-    if (!cloudReady) { await loadInviteState(); return; }
+    if (!signedIn || !cloudReady) return;
     try {
       if (Supabase.instance.client.auth.currentSession == null) return;
     } catch (_) {
@@ -5156,7 +5137,6 @@ class AccountStore {
     // وبعد كده السيرفر يتنضف في الخلفية من غير ما يعطل الواجهة.
     signedIn = false;
     SyncService.paused = true;
-    stopInviteTimer();
     _bump();
     // التوكن بنمسكه قبل المسح عشان نلغي الجلسة على السيرفر بعدين في الخلفية
     String? accessToken;
@@ -6862,7 +6842,7 @@ class SyncService {
       // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
       startRealtimeWatch();
       startPullTick();
-      // فحص الدعوة مش هنا: بيحصل كل ٦ ساعات + مع كل رجوع للتطبيق + بعد أي كود جديد
+      AccountStore.instance.recheckInvite();
     }
   }
 }
