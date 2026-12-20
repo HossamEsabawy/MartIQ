@@ -2230,110 +2230,6 @@ const int kOrderMin = 10000;
 const int kOrderMax = 99999;
 
 /// «الأجهزة النشطة»: كل الأجهزة اللي داخلة بنفس الحساب — عرض بس.
-class ActiveDevicesPage extends StatefulWidget {
-  final Future<(List<ActiveDevice>, DateTime?)> Function()? load;
-  const ActiveDevicesPage({super.key, this.load});
-  @override State<ActiveDevicesPage> createState() => _ActiveDevicesPageState();
-}
-
-class _ActiveDevicesPageState extends State<ActiveDevicesPage> {
-  bool loading = true;
-  bool refreshing = false;
-  List<ActiveDevice> devices = const [];
-  DateTime? cacheAt;
-  String myDeviceId = '';
-  bool tagConflict = false;
-
-  @override void initState() { super.initState(); _boot(); }
-
-  Future<void> _boot() async {
-    try { myDeviceId = await deviceId(); } catch (_) { myDeviceId = ''; }
-    final prefs = await SharedPreferences.getInstance();
-    tagConflict = prefs.getBool(accountScopedKey('tag_conflict')) ?? false;
-    final (list, at) = await (widget.load ?? cachedDevices)();
-    if (!mounted) return;
-    setState(() { devices = list; cacheAt = at; loading = false; });
-    // محاولة تحديث من السيرفر في الخلفية (لو فيه نت)
-    if (widget.load == null) {
-      setState(() => refreshing = true);
-      final fresh = await syncDevicesRegistry();
-      if (!mounted) return;
-      final p2 = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      setState(() {
-        refreshing = false;
-        tagConflict = p2.getBool(accountScopedKey('tag_conflict')) ?? tagConflict;
-        if (fresh != null) { devices = fresh; cacheAt = DateTime.now(); }
-      });
-    }
-  }
-
-  String _when(DateTime? d) {
-    if (d == null) return 'لسه ما ظهرش';
-    final diff = DateTime.now().difference(d);
-    if (diff.inMinutes < 2) return 'الآن';
-    if (diff.inMinutes < 60) return 'قبل ${diff.inMinutes} دقيقة';
-    if (diff.inHours < 24) return 'قبل ${diff.inHours} ساعة';
-    return 'قبل ${diff.inDays} يوم';
-  }
-
-  @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
-    appBar: AppBar(title: const Text('الأجهزة النشطة'), actions: [
-      if (refreshing) const Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))),
-    ]),
-    body: loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 20), children: [
-      // أكتر من جهاز على نفس الحساب: تنبيه ثابت فوق الشاشة (من غير زر إغلاق)
-      if (devices.length > 1) Padding(padding: const EdgeInsets.only(bottom: 12), child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: warnSurface, borderRadius: BorderRadius.circular(14), border: Border.all(color: warnInk.withValues(alpha: .35))),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.devices_other, size: 20, color: warnInk),
-          const SizedBox(width: 10),
-          Expanded(child: Text('الحساب مستخدم على أكثر من جهاز. تأكد من الاتصال بالإنترنت لتجنّب التعارض بين البيانات.', style: TextStyle(color: warnInk, fontSize: 12.5, height: 1.6, fontWeight: FontWeight.w600))),
-        ]),
-      )),
-      if (devices.isEmpty) Padding(padding: const EdgeInsets.only(top: 30), child: Center(child: Text('مفيش أجهزة مسجلة', style: TextStyle(color: muted, fontSize: 14)))),
-      for (final d in devices) Padding(padding: const EdgeInsets.only(bottom: 10), child: _card(d)),
-      if (tagConflict) Padding(padding: const EdgeInsets.only(bottom: 10), child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: danger.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)), child: Row(children: [
-        Icon(Icons.warning_amber_rounded, size: 18, color: danger),
-        const SizedBox(width: 8),
-        Expanded(child: Text('كود جهازك مستعمل على جهاز تاني. غيّره من إعدادات الحساب.', style: TextStyle(color: navy, fontSize: 12))),
-      ]))),
-      if (cacheAt != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر تحديث: ${_when(cacheAt)}', style: TextStyle(color: muted, fontSize: 11))),
-    ]),
-  ));
-
-  /// صف واحد بس ياخد شارة «الجهاز الحالي» حتى لو فيه صفوف قديمة مكررة
-  bool _isCurrent(ActiveDevice d) {
-    if (d.deviceId != myDeviceId) return false;
-    for (final x in devices) {
-      if (x.deviceId == myDeviceId) return identical(x, d);
-    }
-    return false;
-  }
-
-  Widget _card(ActiveDevice d) {
-    final mine = _isCurrent(d);
-    final faded = !d.active;
-    return Opacity(
-      opacity: faded ? 0.55 : 1,
-      child: Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
-        Container(width: 40, height: 40, decoration: BoxDecoration(color: softFill, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.smartphone, size: 20, color: faded ? muted : sage)),
-        const SizedBox(width: 10),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Flexible(child: Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14))),
-            if (mine) Padding(padding: const EdgeInsets.only(right: 6), child: Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: sage.withValues(alpha: .16), borderRadius: BorderRadius.circular(20)), child: Text('الجهاز الحالي', style: TextStyle(color: sage, fontSize: 10.5, fontWeight: FontWeight.w800)))),
-          ]),
-          const SizedBox(height: 3),
-          Text('${d.tag} · ${_when(d.lastSeen)}${d.active ? '' : ' · غير نشط'}', style: TextStyle(color: muted, fontSize: 11.5)),
-        ])),
-      ]))),
-    );
-  }
-}
-
-/// «عمليات لم تتزامن»: كل صف اترفض في المزامنة، ظاهر للمستخدم مع إعادة محاولة.
 class UnsyncedPage extends StatefulWidget {
   /// مصدر الصفوف — بيتغير في التستات بس.
   final Future<List<Map<String, Object?>>> Function()? loadRows;
@@ -2583,8 +2479,8 @@ Future<String> newDeviceTag() async {
   return tag;
 }
 
-String formatOrderNo(int n, [String? tag]) =>
-    '${tag == null || tag.isEmpty ? '' : '$tag-'}${n.toString().padLeft(5, '0')}';
+/// رقم الأوردر: OR-<رقم> — من غير كود جهاز (جهاز واحد لكل حساب).
+String formatOrderNo(int n, [String? tag]) => 'OR-${n.toString().padLeft(5, '0')}';
 
 Future<Set<String>> _usedOrderNos(DatabaseExecutor db) async {
   final rows = await db.query('sales', columns: ['order_no'], where: "order_no IS NOT NULL AND order_no <> ''");
@@ -2614,10 +2510,18 @@ int _nextFreeOrderNo(int n, Set<String> used, [String? tag]) {
 
 Future<String> allocateOrderNo(DatabaseExecutor db) async {
   final used = await _usedOrderNos(db);
-  final tag = await deviceTag();
-  final n = _nextFreeOrderNo((await _seq5(db)) + 1, used, tag);
+  // الترقيم الجديد بيبدأ من OR-10001: بنحسب من أعلى رقم OR- موجود فعلاً،
+  // والأرقام القديمة بكود الجهاز (JT-10001) مش بتأثر عليه.
+  var maxOr = kOrderMin - 1;
+  for (final no in used) {
+    if (no.startsWith('OR-')) {
+      final v = int.tryParse(no.substring(3));
+      if (v != null && v > maxOr) maxOr = v;
+    }
+  }
+  final n = _nextFreeOrderNo(maxOr + 1, used);
   await _saveSeq5(db, n);
-  return formatOrderNo(n, tag);
+  return formatOrderNo(n);
 }
 
 /// بيكمل رقم الأوردر لأي صف ناقص (صفوف قديمة، أو جاية من السحابة أو نسخة قديمة).
@@ -9427,7 +9331,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         const SizedBox(height: 10),
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
           _sideCard(Icons.description_outlined, 'تقرير', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportsPage())); }, subtitle: 'ملخص المحل بالعربي'),
-          _sideCard(Icons.devices_outlined, 'الأجهزة النشطة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ActiveDevicesPage())); }),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
           _darkModeCard(),
           _sideCard(Icons.chat_bubble_outline, 'تواصل معنا', () { Navigator.pop(context); _contactWhatsapp(); }, subtitle: 'تواصل معنا على واتساب', tint: const Color(0xFF25D366)),
@@ -11925,10 +11828,6 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   final pass2 = TextEditingController();
   final oldPass = TextEditingController();
   bool busyShop = false;
-  final devTag = TextEditingController();
-  bool busyTag = false;
-  String devTagErr = '';
-  String devTagOk = '';
   bool busyPass = false;
   String? note;
   String noteScope = '';
@@ -11949,7 +11848,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
 
   @override void dispose() {
     _inviteTick?.cancel();
-    shop.dispose(); pass.dispose(); pass2.dispose(); oldPass.dispose(); devTag.dispose();
+    shop.dispose(); pass.dispose(); pass2.dispose(); oldPass.dispose();
     super.dispose();
   }
 
@@ -12019,53 +11918,10 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       final v = prefs.getBool(accountScopedKey('show_shop_name')) ?? false;
       final m = themeModeFrom(prefs.getString(accountScopedKey('theme_mode')) ?? 'system');
       appThemeMode.value = m;
-      final tag = await deviceTag();
-      if (mounted) setState(() { showShopName = v; shopNameInBar.value = v; devTag.text = tag; });
-      // الكود ملك الجهاز: لو نفس الكود مسجل على جهاز تاني في نفس الحساب نبه المستخدم
-      try {
-        final uid = cloudReady ? Supabase.instance.client.auth.currentUser?.id : null;
-        if (uid != null) {
-          final me = await deviceId();
-          final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id').eq('user_id', uid).eq('tag', tag);
-          final other = (rows as List).any((r) => '${(r as Map)['device_id'] ?? ''}'.trim() != me);
-          if (other && mounted) setState(() { devTagErr = 'الكود ده مسجل على جهاز تاني في نفس الحساب. غيّره لجهازك.'; });
-        }
-      } catch (e) {
-        logIt('MartIQ device tag load check: $e');
-      }
+      if (mounted) setState(() { showShopName = v; shopNameInBar.value = v; });
     } catch (_) {}
   }
 
-  /// حفظ كود الجهاز (الحرفين اللي بيبدا بيهم رقم الأوردر الجديد).
-  Future<void> _saveTag() async {
-    final t = devTag.text.trim().toUpperCase();
-    if (!isValidDeviceTag(t)) { setState(() { devTagErr = 'الشكل المسموح: حرف + حرف أو رقم، مثال AB أو A1'; devTagOk = ''; }); return; }
-    setState(() { busyTag = true; devTagErr = ''; devTagOk = ''; });
-    final me = await deviceId();
-    String? uid;
-    try { uid = Supabase.instance.client.auth.currentUser?.id; } catch (_) { uid = null; }
-    if (uid != null) {
-      try {
-        final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id').eq('user_id', uid).eq('tag', t);
-        final other = (rows as List).any((r) => '${(r as Map)['device_id'] ?? ''}'.trim() != me);
-        if (other) {
-          if (mounted) setState(() { busyTag = false; devTagErr = 'الكود ده مستخدم على جهاز تاني. اختار كود غيره.'; });
-          return;
-        }
-      } catch (e) { logIt('MartIQ device tag check: $e'); }
-    }
-    await saveDeviceTag(t);
-    if (uid != null) {
-      try {
-        await Supabase.instance.client.from('device_tags').upsert({
-          'user_id': uid, 'tag': t, 'device_id': me,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        }, onConflict: 'user_id,device_id');
-      } catch (e) { logIt('MartIQ device tag save: $e'); }
-    }
-    if (!mounted) return;
-    setState(() { busyTag = false; devTag.text = t; devTagOk = 'تم تحديث الكود'; });
-  }
 
   Future<void> _saveShop() async {
     final v = shop.text.trim();
@@ -12265,38 +12121,6 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           const SizedBox(height: 6),
           SizedBox(width: double.infinity, child: FilledButton(onPressed: busyShop ? null : _saveShop, style: FilledButton.styleFrom(backgroundColor: _acctButtonFill, foregroundColor: onBrand, minimumSize: const Size(0, 46), disabledBackgroundColor: _acctButtonFill.withValues(alpha: .55), disabledForegroundColor: onBrand), child: const Text('حفظ الاسم', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
           _noteBox('shop'),
-          const SizedBox(height: 14),
-          Text('كود الجهاز', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: muted)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: devTag,
-            textAlign: TextAlign.center,
-            maxLength: 2,
-            textDirection: TextDirection.ltr,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 3, color: navy),
-            decoration: _acctDeco('مثال: AB أو A1').copyWith(
-              counterText: '',
-              hintStyle: TextStyle(fontSize: 13, letterSpacing: 0, color: muted.withValues(alpha: .55)),
-              // علامة صح صغيرة على طرف الخانة لما الكود صالح (مش بتزحزح النص)
-              suffixIcon: isValidDeviceTag(devTag.text.trim().toUpperCase())
-                  ? Padding(padding: const EdgeInsetsDirectional.only(end: 10), child: Icon(Icons.check_circle_rounded, size: 16, color: sage))
-                  : null,
-              suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 20),
-            ),
-            onChanged: (v) {
-              final up = v.toUpperCase();
-              if (up != v) devTag.value = TextEditingValue(text: up, selection: TextSelection.collapsed(offset: up.length));
-              setState(() {}); // تحديث علامة الصح مع الكتابة
-            },
-          ),
-          Padding(padding: const EdgeInsets.only(top: 2), child: Text('يسمح بحرفين فقط: حرف كبير + حرف أو رقم', style: TextStyle(fontSize: 11, color: muted))),
-          if (devTagErr.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(devTagErr, style: TextStyle(fontSize: 11.5, color: danger))),
-          if (devTagOk.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
-            Text(devTagOk, style: TextStyle(fontSize: 11.5, color: sage)),
-            if (devTag.text.trim().isNotEmpty) Padding(padding: const EdgeInsets.only(right: 4), child: Text(devTag.text.trim().toUpperCase(), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: sage, letterSpacing: 1))),
-          ])),
-          const SizedBox(height: 6),
-          SizedBox(width: double.infinity, child: FilledButton(onPressed: busyTag ? null : _saveTag, style: FilledButton.styleFrom(backgroundColor: _acctButtonFill, foregroundColor: onBrand, minimumSize: const Size(0, 46), disabledBackgroundColor: _acctButtonFill.withValues(alpha: .55), disabledForegroundColor: onBrand), child: const Text('حفظ الكود', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
         ])),
       ),
       const SizedBox(height: 12),
