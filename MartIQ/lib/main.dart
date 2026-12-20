@@ -8542,7 +8542,7 @@ class _ReturnsPageState extends State<ReturnsPage> {
   String tab = 'ret_sale';
   @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: pillTabs(const [['ret_sale', 'مردودات مبيعات'], ['ret_purchase', 'مردودات مشتريات']], tab, (k) => setState(() => tab = k))),
-    Expanded(child: ManagementPage(key: ValueKey('returns-$tab'), embedded: false, only: {tab})),
+    Expanded(child: ManagementPage(key: ValueKey('returns-$tab'), embedded: false, only: {tab}, edgeToEdge: true)),
   ]));
 }
 
@@ -9270,8 +9270,8 @@ class ManagementPage extends StatefulWidget {
   final bool embedded;
   /// صفحة واحدة بس: 'expenses' أو 'customers' أو 'suppliers' أو 'ret_purchase' أو 'ret_sale'.
   final Set<String>? only;
-  /// تاب «الحسابات» بس: الكارت بياخد هامش الليستة نفسه (12) زي باقي التابات.
-  /// أي شاشة تانية (الرئيسية، المرتجعات) بتفضل على الهامش القديم بالحرف.
+  /// تابا «الحسابات» و«المرتجعات»: الكارت بياخد هامش الليستة نفسه (12) زي باقي التابات،
+  /// من غير هامش زيادة على الجنب. أي شاشة تانية بتفضل على الهامش القديم بالحرف.
   final bool edgeToEdge;
   const ManagementPage({super.key, this.embedded = false, this.only, this.edgeToEdge = false});
   @override State<ManagementPage> createState() => _ManagementPageState();
@@ -9452,8 +9452,9 @@ class _ManagementPageState extends State<ManagementPage> {
   }
 
   /// نفس شكل خانة كارت البيع: خلفية فاتحة، حواف مدوّرة، أيقونة على اليمين.
-  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false}) => TextField(
+  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, VoidCallback? onScan, ValueChanged<String>? onChanged}) => TextField(
     controller: c,
+    onChanged: onChanged,
     keyboardType: max4 ? TextInputType.number : (number ? TextInputType.numberWithOptions(decimal: true) : TextInputType.text),
     inputFormatters: codeFieldFormatters(number: number, max4: max4),
     style: const TextStyle(fontSize: 13.5),
@@ -9465,6 +9466,14 @@ class _ManagementPageState extends State<ManagementPage> {
       isDense: true,
       prefixIcon: icon == null ? null : Icon(icon, size: 19, color: muted),
       prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      suffixIcon: onScan == null ? null : IconButton(
+        tooltip: 'مسح باركود',
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        icon: Icon(Icons.qr_code_scanner, size: 17, color: sage),
+        onPressed: onScan,
+      ),
+      suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
@@ -9777,6 +9786,46 @@ class _ManagementPageState extends State<ManagementPage> {
     }
   }
 
+  /// مسح باركود في المرتجعات: بيجيب الكود الرباعي واسم الصنف زي صفحة البيع.
+  Future<void> _scanForReturn(bool purchase) async {
+    String? b;
+    try {
+      b = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const BarcodeScanPage()));
+    } catch (e) {
+      logIt('MartIQ returns scan open: $e');
+      return;
+    }
+    final raw = (b ?? '').trim();
+    if (raw.isEmpty || !mounted) return;
+    var code = '';
+    var name = '';
+    try {
+      final p = await ShopDb.instance.productByBarcode(raw);
+      if (p != null) {
+        code = '${p['code']}';
+        name = '${p['name']}';
+      } else {
+        final owner = await ShopDb.instance.barcodeOwner(raw);
+        if (owner != null && owner.isNotEmpty) {
+          code = owner;
+          final src = await ShopDb.instance.findSourceProduct(owner);
+          name = '${src?['product_name'] ?? ''}'.trim();
+        }
+      }
+    } catch (e) {
+      logIt('MartIQ returns scan lookup: $e');
+    }
+    if (!mounted) return;
+    if (code.isEmpty) {
+      _msg('الباركود $raw مش مسجّل — سجّله من تبويب «كود المنتج»');
+      return;
+    }
+    setState(() {
+      (purchase ? retCode : sretCode).text = code;
+    });
+    if (name.isNotEmpty) _msg('الصنف: $name — كود $code');
+  }
+
   Future<void> _addReturn({required bool purchase}) async {
     final code = purchase ? retCode : sretCode;
     final qty = purchase ? retQty : sretQty;
@@ -9862,7 +9911,7 @@ class _ManagementPageState extends State<ManagementPage> {
       total: '${money.format(total)}',
       form: [
         // نفس شكل كارت البيع: كارت واحد، الكود فوق، وبعده الكمية والقيمة جنب بعض
-        _cardField(purchase ? retCode : sretCode, 'كود المنتج', icon: Icons.qr_code_scanner, max4: true),
+        _cardField(purchase ? retCode : sretCode, 'كود المنتج', max4: true, onScan: () => _scanForReturn(purchase)),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: _cardField(purchase ? retQty : sretQty, 'الكمية', number: true)),
@@ -11573,11 +11622,23 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   String noteScope = '';
   bool showShopName = false;
 
+  /// عدّاد كود الدعوة بيتحسب من تاريخ الانتهاء المخزّن على السيرفر،
+  /// فبنجدده كل دقيقة عشان الصفحة المفتوحة ما تفضلش على رقم قديم.
+  Timer? _inviteTick;
+
   @override void initState() {
     super.initState();
     shop.text = AccountStore.instance.account?.shopName ?? '';
     showShopName = shopNameInBar.value;
     _load();
+    _inviteTick = Timer.periodic(const Duration(minutes: 1), (_) { if (mounted) setState(() {}); });
+    AccountStore.instance.recheckInvite();
+  }
+
+  @override void dispose() {
+    _inviteTick?.cancel();
+    shop.dispose(); pass.dispose(); pass2.dispose(); oldPass.dispose(); devTag.dispose();
+    super.dispose();
   }
 
   bool busySessions = false;
@@ -11616,9 +11677,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     }
   }
 
-  @override void dispose() {
-    devTag.dispose(); shop.dispose(); pass.dispose(); pass2.dispose(); oldPass.dispose(); super.dispose();
-  }
+
 
   void _msg(String t, String scope) { if (mounted) setState(() { note = t; noteScope = scope; }); }
   void _ok(String t) {
@@ -11801,9 +11860,13 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     await AccountStore.instance.pushPrefs(showInBar: v);
   }
 
-  /// سطر الأيام الفاضلة تحت كود الدعوة.
+  /// سطر الأيام الفاضلة تحت كود الدعوة — تنازلي حقيقي من تاريخ الانتهاء المخزّن على السيرفر.
   String _inviteDaysLabel() {
     final st = AccountStore.instance;
+    final exp = st.inviteExpiresAt ?? st.inviteValidUntil;
+    if (exp != null && !DateTime.now().isBefore(exp.toLocal())) {
+      return 'انتهى الكود يوم ${DateFormat('yyyy/MM/dd').format(exp.toLocal())}';
+    }
     if (st.inviteBlocked) return 'الحساب محتاج كود دعوة جديد';
     if (st.inviteValidUntil == null) return 'لا يوجد كود دعوة مفعل بعد';
     final d = st.inviteDaysLeft;
