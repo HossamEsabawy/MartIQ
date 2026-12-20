@@ -6208,24 +6208,18 @@ class SyncService {
       final client = Supabase.instance.client;
       if (client.auth.currentUser == null) return;
       _tickBusy = true;
-      // جلسة واحدة لكل حساب: كل ٣٠ ثانية نتأكد إن الجلسة دي لسه الحالية
-      _tickCount++;
-      if (_tickCount % 2 == 0) {
-        await guardSession();
-        if (client.auth.currentUser == null) { _tickBusy = false; return; }
-      }
       try {
-        final prefs = await SharedPreferences.getInstance();
-        final failed = <String>[];
-        for (final table in ShopDb.syncTables) {
-          await _pullTable(client, ShopDb.instance, prefs, table, failed: failed);
+        // جلسة واحدة لكل حساب: كل ٣٠ ثانية نتأكد إن الجلسة دي لسه الحالية
+        _tickCount++;
+        if (_tickCount % 2 == 0) {
+          await guardSession();
+          if (client.auth.currentUser == null) return;
         }
-        if (failed.isEmpty) {
-          AccountStore.instance.bumpRevision();
-          try { await ensureOrderNumbers(ShopDb.instance.db); } catch (_) {}
-        }
+        // رفع اللي متغيّر + سحب جزئي بالـcursor. الكتابة محلية فورًا،
+        // والدورة دي بترفع أول ما النت يرجع (أقصى تأخير ١٥ ثانية).
+        await syncNow();
       } catch (e) {
-        logIt('MartIQ pull tick: $e');
+        logIt('MartIQ sync tick: $e');
       } finally {
         _tickBusy = false;
       }
