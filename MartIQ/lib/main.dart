@@ -3567,7 +3567,7 @@ class ShopDb {
       for (final t in tables) {
         counts[t] = await txn.delete(t);
         done++;
-        onProgress?.call(done, tables.length, t == 'sync_rejects' ? 'سجل الرفض' : (tableLabelAr[t] ?? 'البيانات'));
+        onProgress?.call(done, tables.length, t == 'sync_rejects' ? 'سجل الرفض' : (tableLabelAr(t)));
       }
     });
     final left = <String>[];
@@ -11288,11 +11288,11 @@ class _WipeDataPageState extends State<WipeDataPage> {
     var verified = kSyncTables.length + 2 + 1;
     try {
       for (final tb in kSyncTables) {
-        _setStep(verified, 'جارٍ التحقق من ${tableLabelAr[tb] ?? 'البيانات'}');
+        _setStep(verified, 'جارٍ التحقق من ${tableLabelAr(tb)}');
         final res = await Supabase.instance.client.from(tb).select('id').limit(1).timeout(const Duration(seconds: 12));
         if ((res as List).isNotEmpty) cloudLeft.add(tb);
         verified++;
-        _setStep(verified, 'جارٍ التحقق من ${tableLabelAr[tb] ?? 'البيانات'}');
+        _setStep(verified, 'جارٍ التحقق من ${tableLabelAr(tb)}');
       }
     } catch (e) {
       logIt('MartIQ wipe cloud check: $e');
