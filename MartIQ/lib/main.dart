@@ -2763,8 +2763,11 @@ Future<Map<String, Object?>> saleReturnRows(Database db, {required String code, 
     final p = rows.first;
     final available = numOf(p['quantity']);
     final avg = numOf(p['avg_cost']);
-    final price = unitPrice ?? numOf(p['sale_price']);
+    final listPrice = numOf(p['sale_price']);
+    final price = unitPrice ?? listPrice;
     if (!price.isFinite || price < 0) throw Exception('سعر البيع غير صحيح');
+    // سقف الإرجاع: ممنوع يتعدى سعر بيع الصنف (حتى لو دخل من مسار تاني)
+    if (price > listPrice + 0.0000001) throw Exception('سعر الإرجاع لا يمكن أن يتجاوز سعر البيع.');
     final newQty = available + qty;
     final amount = qty * price;
     final profitDelta = -(qty * (price - avg));
@@ -9968,6 +9971,17 @@ class _ManagementPageState extends State<ManagementPage> {
         if (dayOnly.isAfter(todayOnly)) throw Exception('لا يمكن أن يكون تاريخ المرتجع في المستقبل');
       }
       final at = typed.isEmpty ? null : DateTime.tryParse(typed)?.toIso8601String();
+      // سقف سعر الإرجاع في الواجهة: ممنوع يتعدى سعر بيع الصنف
+      if (!purchase) {
+        final typedPrice = double.tryParse(sretPrice.text.trim());
+        if (typedPrice != null) {
+          final prod = await ShopDb.instance.productByCode(code.text.trim());
+          final listPrice = prod == null ? null : numOf(prod['sale_price']);
+          if (listPrice != null && typedPrice > listPrice + 0.0000001) {
+            throw Exception('سعر الإرجاع لا يمكن أن يتجاوز سعر البيع.');
+          }
+        }
+      }
       // المورد بالاسم: لو الاسم مطابق لمورد مسجل، رصيده بيتخصم زي الأول؛ غير كده المرتجع بيسجل بالاسم بس
       int? supplierId;
       final typedSupplier = retSupplierName.text.trim();
