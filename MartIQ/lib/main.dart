@@ -6710,7 +6710,7 @@ class SyncService {
         if (lastErrorDetail.isEmpty) await _rememberError('source_products', e);
         if (!(prefs.getBool(accountScopedKey('src_sync_failed')) ?? false)) {
           await prefs.setBool(accountScopedKey('src_sync_failed'), true);
-          showAppNotice('«مصدري» لم يتزامن، حاول بعد قليل');
+          showAppNotice('تعذّرت مزامنة "مصدري". سيُعاد المحاولة تلقائيًا.');
         }
       }
       if (accessGone) {
