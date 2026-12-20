@@ -238,7 +238,7 @@ const Color kVerifySeal = Color(0xFF5E8C76);
 /// أزرق العلامة لجزء «IQ» — أفتح في الوضع الداكن عشان يبان.
 Color get brandBlue => activePalette.value == darkPalette ? const Color(0xFF5CB3FF) : const Color(0xFF2489DC);
 
-/// أزرق هادي للنصوص المميزة (البريد الإلكتروني وكود الدعوة) — مقروء ومش فاقع.
+/// أزرق هادي للنصوص المميزة (البريد الإلكتروني وكود التفعيل) — مقروء ومش فاقع.
 Color get accentInk => activePalette.value == darkPalette ? const Color(0xFF8FC3E8) : const Color(0xFF2F6B93);
 
 /// اسم التطبيق بلونين: «Mart» بلون النص الأساسي و«IQ» بأزرق العلامة.
@@ -325,7 +325,7 @@ String utcIso(Object? raw) {
   return dt.toUtc().toIso8601String();
 }
 
-/// رفض بوابة الوصول: الحساب محتاج كود دعوة ساري — مش خطأ بيانات.
+/// رفض بوابة الوصول: الحساب محتاج كود تفعيل ساري — مش خطأ بيانات.
 /// بنعتمد على اسم السياسة، مش على 42501 لوحده (نفس الكود بيرجع من trigger المرتجعات).
 bool isAccessGateError(Object e) => '$e'.toLowerCase().contains('access_gate');
 
@@ -446,7 +446,7 @@ class SecureSessionStorage extends LocalStorage {
 const supabaseAnonKey = 'sb_publishable_e5uiMI-cpCjIQN6mHaSjQQ_uIj1B9UQ';
 
 // true لما Supabase يشتغل. لو النت وقع أو التهيئة فشلت، التطبيق بيكمل محلي بالكامل.
-/// قرار بوابة الدعوة من رد السيرفر — دالة نقية عشان تتختبر لوحدها.
+/// قرار بوابة التفعيل من رد السيرفر — دالة نقية عشان تتختبر لوحدها.
 class InviteDecision {
   final bool blocked;
   final String reason;
@@ -491,7 +491,7 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
   );
 }
 
-/// للتستات بس: بتخلي بوابة الدعوة ما تمنعش الكتابة في اختبارات الشاشات.
+/// للتستات بس: بتخلي بوابة التفعيل ما تمنعش الكتابة في اختبارات الشاشات.
 /// مقفول دايمًا في نسخة الإنتاج (const من البيئة)، وبيتفتح في التستات بس.
 const bool kInviteGateBypassEnv = bool.fromEnvironment('MARTIQ_TEST_INVITE_BYPASS');
 bool inviteGateBypassForTests = kInviteGateBypassEnv;
@@ -2412,6 +2412,8 @@ Future<(List<ActiveDevice>, DateTime?)> cachedDevices() async {
 /// حماية الجلسة: لو السيرفر قال إن الجلسة دي اتقفلت (سقف الجلسات)،
 /// بنخرج ونعرض رسالة واضحة بدل ما المستخدم يشوف محل فاضي.
 Future<void> guardSession() async {
+  // بوابة كود التفعيل شاشة مسجّل فيها الدخول: مفيش طرد منها لشاشة الدخول.
+  if (AccountStore.instance.signedIn && AccountStore.instance.inviteBlocked) return;
   // جلسة واحدة لكل حساب: الجلسة اللي اتقفلت بتخرج على طول، من غير أي رسالة.
   if (!await sessionAliveOnServer()) {
     AccountStore.instance.sessionRevokedNotice = '';
@@ -2425,7 +2427,10 @@ Future<bool> sessionAliveOnServer() async {
     if (!cloudReady) return true;
     if (Supabase.instance.client.auth.currentUser == null) return true;
     final r = await Supabase.instance.client.rpc('session_is_current').timeout(const Duration(seconds: 10));
-    return r == true;
+    // الرد الصريح false بس معناه إن الجلسة اتقفلت. أي رد تاني (null/ناقص) مش دليل:
+    // الحساب اللي كود تفعيله متوقف بيرجع ردود ناقصة، ومينفعش نطرد صاحبه لشاشة الدخول.
+    if (r == null) return true;
+    return r != false;
   } catch (e) {
     logIt('MartIQ session check: $e');
     return true; // مفيش نت: منقفلش على المستخدم
@@ -2444,7 +2449,7 @@ Future<void> touchLastSeen({bool force = false}) async {
     final last = DateTime.tryParse(prefs.getString(key) ?? '');
     final sameDay = last != null && last.year == now.year && last.month == now.month && last.day == now.day;
     if (!force && last != null && sameDay && now.difference(last) < const Duration(minutes: 10)) return;
-    // نبضة آخر فتح: دالة على السيرفر عشان ماتتقفلش ببوابة الدعوة ولا بسياسات الجدول
+    // نبضة آخر فتح: دالة على السيرفر عشان ماتتقفلش ببوابة التفعيل ولا بسياسات الجدول
     await Supabase.instance.client.rpc('martiq_touch_last_seen').timeout(const Duration(seconds: 10));
     await prefs.setString(key, now.toIso8601String());
   } catch (e) {
@@ -2846,7 +2851,7 @@ class ShopDb {
     }
     // الصلاحية منتهية: مفيش أي كتابة على الجهاز لحد ما يتفعّل كود جديد
     if (AccountStore.instance.inviteBlocked && !inviteGateBypassForTests) {
-      throw Exception('انتهت صلاحية الكود. اكتب كود دعوة جديد للمتابعة — بياناتك على الجهاز كما هي.');
+      throw Exception('انتهت صلاحية الكود. اكتب كود تفعيل جديد للمتابعة — بياناتك على الجهاز كما هي.');
     }
   }
 
@@ -4283,11 +4288,11 @@ class AccountStore {
   /// رسالة تظهر في شاشة الدخول لما الجلسة تتقفل من جهاز تاني
   String sessionRevokedNotice = '';
   String inviteReason = '';
-  /// اتحققنا من حالة الدعوة خلاص؟ مفيش أي واجهة بيانات قبل ما دي تبقى true.
+  /// اتحققنا من حالة التفعيل خلاص؟ مفيش أي واجهة بيانات قبل ما دي تبقى true.
   bool inviteChecked = false;
 
-  // ===== بوابة كود الدعوة — محفوظة على الجهاز عشان تشتغل أوفلاين =====
-  /// كود الدعوة الحالي.
+  // ===== بوابة كود التفعيل — محفوظة على الجهاز عشان تشتغل أوفلاين =====
+  /// كود التفعيل الحالي.
   String inviteCode = '';
   /// تاريخ التفعيل اللي جاي من السيرفر.
   DateTime? inviteBase;
@@ -4297,7 +4302,7 @@ class AccountStore {
   DateTime? inviteValidUntil;
   /// أكبر وقت حائط اتوثقنا بيه على الجهاز — حماية من رجوع الساعة.
   DateTime? inviteTrustedAt;
-  /// وقت آخر رد من السيرفر عن حالة الدعوة.
+  /// وقت آخر رد من السيرفر عن حالة التفعيل.
   DateTime? inviteServerAt;
 
   static const int inviteWindowDays = 30;
@@ -4334,7 +4339,7 @@ class AccountStore {
 
   /// الحالة المحفوظة على الجهاز — هي الحكم لما يكون مفيش نت.
   Future<void> loadInviteState() async {
-    // مفيش حساب داخل: مفيش بوابة كود دعوة خالص (بعد الخروج التطبيق يفتح على شاشة الدخول)
+    // مفيش حساب داخل: مفيش بوابة كود تفعيل خالص (بعد الخروج التطبيق يفتح على شاشة الدخول)
     if (!signedIn) {
       inviteBlocked = false;
       inviteReason = '';
@@ -4413,7 +4418,7 @@ class AccountStore {
   }
 
   /// مراقبة الصلاحية بالساعة: أول ما وقت الانتهاء يعدّي بنقفل التطبيق في الحال.
-  /// إيقاف مؤقت مراقبة الدعوة (بيستخدموه التستات عشان ما يفضلش مؤقت شغال).
+  /// إيقاف مؤقت مراقبة التفعيل (بيستخدموه التستات عشان ما يفضلش مؤقت شغال).
   void stopInviteWatch() { _inviteTimer?.cancel(); _inviteTimer = null; }
 
   void _startInviteWatch() {
@@ -4462,7 +4467,7 @@ class AccountStore {
     if (account == null) {
       account = ShopAccount(username: _sessionEmail, shopName: _sessionEmail, passwordHash: '', salt: '', iterations: 1);
     }
-    // بوابة الدعوة: الحالة المحفوظة بتتحمل قبل أي حاجة، عشان القفل يشتغل من غير نت
+    // بوابة التفعيل: الحالة المحفوظة بتتحمل قبل أي حاجة، عشان القفل يشتغل من غير نت
     await loadInviteState();
   }
 
@@ -4767,7 +4772,7 @@ class AccountStore {
     }
   }
 
-  /// حالة كود الدعوة بتتسأل السيرفر في كل فتحة — مش بنحفظ نتيجة «سليم» على الجهاز.
+  /// حالة كود التفعيل بتتسأل السيرفر في كل فتحة — مش بنحفظ نتيجة «سليم» على الجهاز.
   Future<void>? _inviteRun;
 
   /// نداء واحد بس في الهوا — أي طالب تاني بيستنى نفس النتيجة.
@@ -4780,7 +4785,7 @@ class AccountStore {
   }
 
   Future<void> _checkInviteOnce() async {
-    // مفيش حساب داخل: مفيش فحص دعوة خالص
+    // مفيش حساب داخل: مفيش فحص تفعيل خالص
     if (!signedIn) { inviteBlocked = false; inviteReason = ''; inviteChecked = true; return; }
     if (!cloudReady) { await loadInviteState(); return; }
     try {
@@ -4819,13 +4824,13 @@ class AccountStore {
     }
   }
 
-  /// بيتأكد من حالة الدعوة مرة واحدة قبل أي واجهة أو مزامنة.
+  /// بيتأكد من حالة التفعيل مرة واحدة قبل أي واجهة أو مزامنة.
   Future<void> ensureInviteChecked() async {
     if (inviteChecked || !signedIn) return;
     await checkInvite();
   }
 
-  /// إعادة فحص كود الدعوة: بعد الرجوع للتطبيق أو بعد أي مزامنة.
+  /// إعادة فحص كود التفعيل: بعد الرجوع للتطبيق أو بعد أي مزامنة.
   Future<void> recheckInvite() async {
     if (!signedIn || !cloudReady) return;
     try {
@@ -4915,7 +4920,8 @@ class AccountStore {
       final user = auth.currentUser;
       if (user == null) { await _endDeadSession(); return false; }
       // (٠) فحص مباشر: الجلسة دي لسه هي الجلسة الحالية على السيرفر؟
-      if (!await sessionAliveOnServer()) { await _endDeadSession(); return false; }
+      // مش بنعمله وحساب كود تفعيله متوقف: الردود بتبقى ناقصة ومش دليل على جلسة ميتة.
+      if (!inviteBlocked && !await sessionAliveOnServer()) { await _endDeadSession(); return false; }
       // (أ) getUser مابيجددش التوكن، فلو التوكن منتهي أو قرب يخلص بنجدده الأول.
       final sess = auth.currentSession;
       final exp = sess?.expiresAt;
@@ -4947,20 +4953,25 @@ class AccountStore {
 
   Future<void> _endDeadSession() async {
     if (!signedIn) return;
+    // الحساب المتوقف تفعيله مش جلسة ميتة: شاشة كود التفعيل تفضل زي ما هي.
+    if (inviteBlocked) {
+      logIt('MartIQ session: dead-session check ignored while invite gate is up');
+      return;
+    }
     logIt('MartIQ session: server says the session is gone');
     // خروج صامت: من غير أي رسالة
     sessionRevokedNotice = '';
     try { await signOut(); } catch (_) {}
   }
 
-  /// قفل التطبيق على بوابة كود الدعوة، والصفوف بتفضل dirty لحد ما الوصول يرجع.
+  /// قفل التطبيق على بوابة كود التفعيل، والصفوف بتفضل dirty لحد ما الوصول يرجع.
   Future<void> blockForInviteAccess() async {
     if (inviteBlocked && inviteReason == 'access') return;
     inviteBlocked = true;
     inviteReason = 'access';
     inviteChecked = true;
     await _persistInviteState();
-    // القفل بيبان كشاشة كود الدعوة الكاملة، مش كرسالة فوق التطبيق
+    // القفل بيبان كشاشة كود التفعيل الكاملة، مش كرسالة فوق التطبيق
     _bump();
   }
 
@@ -5078,9 +5089,9 @@ class AccountStore {
     }
   }
 
-  /// بيتأكد من كود الدعوة قبل التسجيل، ويرجع رسالة السيرفر بالعربي.
+  /// بيتأكد من كود التفعيل قبل التسجيل، ويرجع رسالة السيرفر بالعربي.
   Future<Map<String, dynamic>> validateInvite(String code) async {
-    if (code.trim().isEmpty) return {'valid': false, 'message_ar': 'اكتب كود الدعوة'};
+    if (code.trim().isEmpty) return {'valid': false, 'message_ar': 'اكتب كود التفعيل'};
     if (!cloudReady) return {'valid': false, 'message_ar': 'تحتاج اتصال بالإنترنت للتأكد من الكود'};
     try {
       final res = await Supabase.instance.client.rpc('validate_invite', params: {'p_code': code.trim()}).timeout(const Duration(seconds: 15));
@@ -5345,7 +5356,7 @@ class AccountStore {
   }
 }
 
-/// شاشة إجبارية لما كود الدعوة يتعطل: مفيش وصول للتطبيق غير بكود جديد.
+/// شاشة إجبارية لما كود التفعيل يتعطل: مفيش وصول للتطبيق غير بكود جديد.
 /// تأكيد الخروج — «نعم» بس، مفيش خانة كلمة مرور. الإلغاء أو الضغط برة = مفيش خروج.
 Future<bool> confirmSignOutDialog(BuildContext context) async {
   final ok = await showDialog<bool>(
@@ -5379,7 +5390,7 @@ class _InviteGatePageState extends State<InviteGatePage> {
 
   Future<void> _submit() async {
     final v = code.text.trim();
-    if (v.isEmpty) { setState(() => error = 'اكتب كود الدعوة'); return; }
+    if (v.isEmpty) { setState(() => error = 'اكتب كود التفعيل'); return; }
     setState(() { busy = true; error = null; });
     final err = await AccountStore.instance.claimNewInvite(v);
     if (err == null) {
@@ -5398,15 +5409,15 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود دعوة جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text(inviteBlockedMessage(AccountStore.instance.inviteReason), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
           const SizedBox(height: 4),
           Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
         ],
         const SizedBox(height: 18),
-        TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود الدعوة')),
+        TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود التفعيل')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
         const SizedBox(height: 14),
         SizedBox(width: double.infinity, child: FilledButton(
@@ -5469,7 +5480,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   @override void dispose() { _pinSync?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
 
-  /// رجوع التطبيق للمقدمة: بنعيد فحص كود الدعوة، عشان لو اتوقف الحساب يقفل على طول.
+  /// رجوع التطبيق للمقدمة: بنعيد فحص كود التفعيل، عشان لو اتوقف الحساب يقفل على طول.
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
     // أي خروج من المقدمة (حتى لحظي) بيحفظ العداد، عشان اللي بيقفل التطبيق بسرعة ميكسبش وقت
     if (state != AppLifecycleState.resumed) {
@@ -5495,7 +5506,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
 
   bool _inviteFirstRunning = false;
 
-  /// أول قرار في التطبيق: حالة الدعوة — قبل أي شاشة بيانات وقبل أي مزامنة.
+  /// أول قرار في التطبيق: حالة التفعيل — قبل أي شاشة بيانات وقبل أي مزامنة.
   Future<void> _checkInviteFirst() async {
     if (_inviteFirstRunning) return;
     _inviteFirstRunning = true;
@@ -5543,7 +5554,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       if (!store.signedIn) {
         return AccountFormPage(isSetup: false, onDone: () => _afterAuth(fromLogin: true));
       }
-      // مفيش أي واجهة بيانات قبل ما حالة الدعوة تبان
+      // مفيش أي واجهة بيانات قبل ما حالة التفعيل تبان
       if (!store.inviteChecked) {
         WidgetsBinding.instance.addPostFrameCallback((_) { _checkInviteFirst(); });
         return const BrandSplash();
@@ -5621,7 +5632,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
 
   @override void dispose() { _resendTimer?.cancel(); _inviteTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); invite.dispose(); super.dispose(); }
 
-  // كود الدعوة: بنتأكد منه وهو بيكتب، من غير ما نستنى الضغط على «إنشاء الحساب»
+  // كود التفعيل: بنتأكد منه وهو بيكتب، من غير ما نستنى الضغط على «إنشاء الحساب»
   Timer? _inviteTimer;
   String? inviteMsg;
   bool inviteOk = false, inviteChecking = false, inviteChecked = false;
@@ -5638,15 +5649,15 @@ class _AccountFormPageState extends State<AccountFormPage> {
       setState(() {
         inviteChecking = false;
         inviteOk = r['valid'] == true;
-        inviteMsg = inviteOk ? 'الكود صالح' : ('${r['message_ar'] ?? ''}'.trim().isEmpty ? 'هذا الكود غير صالح' : '${r['message_ar']}');
+        inviteMsg = inviteOk ? 'الكود صالح' : ('${r['message_ar'] ?? ''}'.trim().isEmpty ? 'هذا الكود غير صالح' : inviteWordFix('${r['message_ar']}'));
       });
     });
   }
 
-  /// طلب كود دعوة على واتساب برسالة جاهزة.
+  /// طلب كود تفعيل على واتساب برسالة جاهزة.
   Future<void> _requestCode() async {
     const number = '201116559534';
-    final text = Uri.encodeComponent('أريد كود دعوة MartIQ');
+    final text = Uri.encodeComponent('أريد كود تفعيل MartIQ');
     try {
       if (await launchUrl(Uri.parse('https://wa.me/$number?text=$text'), mode: LaunchMode.externalApplication)) return;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لا يمكن فتح واتساب. تأكد من تثبيته على الهاتف')));
@@ -5671,7 +5682,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
         if (commonPasswords.contains(pw.toLowerCase())) throw Exception('كلمة المرور هذه شائعة للغاية، اختر واحدة أخرى');
         if (pw != confirm.text) throw Exception('تأكيد كلمة المرور غير مطابق');
         final inviteCode = invite.text.trim();
-        if (inviteCode.isEmpty) throw Exception('اكتب كود الدعوة');
+        if (inviteCode.isEmpty) throw Exception('اكتب كود التفعيل');
         final check = await AccountStore.instance.validateInvite(inviteCode);
         if (check['valid'] != true) {
           final m = '${check['message_ar'] ?? ''}'.trim();
@@ -5700,8 +5711,8 @@ class _AccountFormPageState extends State<AccountFormPage> {
       if (mounted) {
         setState(() {
           var m = friendlyError(e);
-          // كود الدعوة بيتخصم جوه التسجيل نفسه، فلو التسجيل فشل الكود لسه سليم
-          if (isSetup && inviteChecked) m = '$m\nلم يستخدم كود الدعوة، ويمكنك المحاولة مرة أخرى بالكود نفسه.';
+          // كود التفعيل بيتخصم جوه التسجيل نفسه، فلو التسجيل فشل الكود لسه سليم
+          if (isSetup && inviteChecked) m = '$m\nلم يستخدم كود التفعيل، ويمكنك المحاولة مرة أخرى بالكود نفسه.';
           error = m;
           if (AccountStore.instance.pendingEmail) otpStage = true;
         });
@@ -5866,7 +5877,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
             textCapitalization: TextCapitalization.characters,
             onChanged: _onInviteChanged,
             decoration: InputDecoration(
-              labelText: 'كود الدعوة',
+              labelText: 'كود التفعيل',
               prefixIcon: const Icon(Icons.confirmation_number_outlined),
               suffixIcon: inviteChecking
                   ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
@@ -6968,7 +6979,7 @@ class SyncService {
 /// لون زر «اطلب كود» — أزرق واضح ومختلف عن أزرار التأكيد.
 const Color kAskCodeColor = Color(0xFF1E5A8A);
 
-/// بار «مش معاك كود؟ اطلب كودك» — نفس الشكل في التسجيل وفي شاشة كود الدعوة.
+/// بار «مش معاك كود؟ اطلب كودك» — نفس الشكل في التسجيل وفي شاشة كود التفعيل.
 class RequestCodeBar extends StatelessWidget {
   /// لون الزرار البارز (نص أبيض عليه). الافتراضي أزرق العلامة.
   final Color color;
@@ -6976,7 +6987,7 @@ class RequestCodeBar extends StatelessWidget {
 
   Future<void> _open(BuildContext context) async {
     const number = '201116559534';
-    final text = Uri.encodeComponent('أريد كود دعوة MartIQ');
+    final text = Uri.encodeComponent('أريد كود تفعيل MartIQ');
     try {
       if (await launchUrl(Uri.parse('https://wa.me/$number?text=$text'), mode: LaunchMode.externalApplication)) return;
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لا يمكن فتح واتساب. تأكد من تثبيته على الهاتف')));
@@ -6997,25 +7008,28 @@ class RequestCodeBar extends StatelessWidget {
         // شعار واتساب أبيض على الزرار الملوّن
         ColorFiltered(colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn), child: Image.asset('assets/wa.png', width: 18, height: 18, fit: BoxFit.contain)),
         const SizedBox(width: 6),
-        const Text('اطلب كود', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+        const Text('اطلب كود تفعيل', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
       ]),
     ),
   );
 }
 
-/// أي سبب راجع من السيرفر في مسار الدعوة يتحول لعربي — ممنوع إنجليزي على الشاشة.
-/// سبب إيقاف الدعوة بكلام واضح على شاشة الإيقاف.
+/// نصوص جاية من السيرفر: بنوحّد «كود التفعيل» بدل «كود الدعوة» قبل ما تظهر للمستخدم.
+String inviteWordFix(String text) => text.replaceAll('الدعوة', 'التفعيل').replaceAll('دعوة', 'تفعيل');
+
+/// أي سبب راجع من السيرفر في مسار التفعيل يتحول لعربي — ممنوع إنجليزي على الشاشة.
+/// سبب إيقاف التفعيل بكلام واضح على شاشة الإيقاف.
 String inviteBlockedMessage(String raw) {
   final r = raw.toLowerCase();
   // الوصول نفسه مقفول على السيرفر: الحساب محتاج كود ساري قبل أي شغل
-  if (r.contains('access')) return 'حسابك يحتاج كود دعوة ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
-  // شاشة الدعوة الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
-  if (r.contains('revoked') || r.contains('revoke')) return 'تم إلغاء دعوة حسابك\nاضغط على الزر أدناه للحصول على كود جديد';
-  if (r.contains('expired') || r.contains('expire')) return 'انتهت دعوة حسابك. اكتب كود دعوة جديد من المشرف لتعود إلى العمل بكل بياناتك.';
-  // fail-closed: مفيش دعوة نشطة أو الحالة مش معروفة
-  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك يحتاج كود دعوة نشطًا. اكتب كود دعوة من المشرف لتعود إلى العمل بكل بياناتك.';
-  if (r.contains('unknown')) return 'تعذر التحقق من كود الدعوة. اتصل بالإنترنت وأعد فتح التطبيق، أو اكتب كود دعوة جديدًا.';
-  if (raw.trim().isEmpty) return 'تم إيقاف الكود على حسابك. اكتب كود دعوة صالح من المشرف للمتابعة.';
+  if (r.contains('access')) return 'حسابك يحتاج كود تفعيل ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
+  // شاشة التفعيل الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
+  if (r.contains('revoked') || r.contains('revoke')) return 'تم إلغاء تفعيل حسابك\nاضغط على الزر أدناه للحصول على كود جديد';
+  if (r.contains('expired') || r.contains('expire')) return 'انتهت تفعيل حسابك. اكتب كود تفعيل جديد من المشرف لتعود إلى العمل بكل بياناتك.';
+  // fail-closed: مفيش تفعيل نشطة أو الحالة مش معروفة
+  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك يحتاج كود تفعيل نشطًا. اكتب كود تفعيل من المشرف لتعود إلى العمل بكل بياناتك.';
+  if (r.contains('unknown')) return 'تعذر التحقق من كود التفعيل. اتصل بالإنترنت وأعد فتح التطبيق، أو اكتب كود تفعيل جديدًا.';
+  if (raw.trim().isEmpty) return 'تم إيقاف الكود على حسابك. اكتب كود تفعيل صالح من المشرف للمتابعة.';
   return inviteReasonArabic(raw);
 }
 
@@ -7030,7 +7044,7 @@ String inviteReasonArabic(String raw) {
   return 'الكود غير صالح، جرب كود آخر أو اطلب كود جديد';
 }
 
-/// ليبل حالة كود الدعوة. قيم السيرفر أربعة بس: unused / used / revoked / expired،
+/// ليبل حالة كود التفعيل. قيم السيرفر أربعة بس: unused / used / revoked / expired،
 /// فالمطابقة تامة — ممنوع contains لأن 'used' جوه 'unused'.
 String inviteStateLabel(String rawState, {String usedAt = ''}) {
   switch (rawState.trim().toLowerCase()) {
@@ -7046,7 +7060,7 @@ String inviteStateLabel(String rawState, {String usedAt = ''}) {
   return usedAt.trim().isEmpty ? 'كود نشط' : 'مستخدم';
 }
 
-/// صلاحية كود الدعوة: ٣٠ يوم من تاريخ تنشيطه. القاعدة دي هي المرجع الوحيد
+/// صلاحية كود التفعيل: ٣٠ يوم من تاريخ تنشيطه. القاعدة دي هي المرجع الوحيد
 /// لحالة «منتهي» في كل الشاشات، عشان الفلتر وصفحة الحساب ما يختلفوش أبدًا.
 const int kCodeValidDays = 30;
 
@@ -7063,7 +7077,7 @@ bool inviteExpiredByDate(Map<String, dynamic>? m) {
   return DateTime.now().isAfter(used.add(const Duration(days: kCodeValidDays)));
 }
 
-/// زرار توليد أكواد الدعوة جوه مدير الحسابات. الأكواد نفسها بتظهر جوه قائمة الحسابات.
+/// زرار توليد أكواد التفعيل جوه مدير الحسابات. الأكواد نفسها بتظهر جوه قائمة الحسابات.
 class _InviteAdminCard extends StatefulWidget {
   const _InviteAdminCard();
   @override State<_InviteAdminCard> createState() => _InviteAdminCardState();
@@ -7138,7 +7152,7 @@ class AdminPage extends StatefulWidget {
   final List<Map<String, dynamic>>? previewRows;
   /// كود جاهز للقطات بس (حالة «الكود اتولد دلوقتي»).
   final String? previewCode;
-  /// أكواد الدعوة الجاهزة للقطات بس.
+  /// أكواد التفعيل الجاهزة للقطات بس.
   final Map<String, Map<String, dynamic>>? previewInvites;
   const AdminPage({super.key, this.previewRows, this.previewCode, this.previewInvites});
   @override State<AdminPage> createState() => _AdminPageState();
@@ -7244,7 +7258,7 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
-  /// كود الدعوة اللي كل حساب استخدمه، مربوط بالبريد الإلكتروني.
+  /// كود التفعيل اللي كل حساب استخدمه، مربوط بالبريد الإلكتروني.
   Future<void> _loadInvites() async {
     try {
       final res = await Supabase.instance.client.rpc('list_invites').timeout(const Duration(seconds: 20));
@@ -7291,7 +7305,7 @@ class _AdminPageState extends State<AdminPage> {
 
   List<Map<String, dynamic>> get alive => rows.where((r) => !isDeleted(r)).toList();
 
-  /// حالة كود الدعوة بتاع حساب: unused / used / revoked / expired
+  /// حالة كود التفعيل بتاع حساب: unused / used / revoked / expired
   String _inviteRawState(Map<String, dynamic> r) {
     final inv = inviteByEmail['${r['username']}'.trim().toLowerCase()];
     return '${inv?['state'] ?? ''}'.trim().toLowerCase();
@@ -7311,7 +7325,7 @@ class _AdminPageState extends State<AdminPage> {
     var list = alive.where((r) => !isMe(r)).where((r) => q.isEmpty || '${r['username']}'.toLowerCase().contains(q) || '${r['shop_name']}'.toLowerCase().contains(q)).toList();
     if (filter == 'active') list = list.where((r) => !isFrozen(r)).toList();
     if (filter == 'frozen') list = list.where((r) => isFrozen(r)).toList();
-    // «كود دعوة منتهي»: نفس قاعدة الـ٣٠ يوم اللي في صفحة الحساب
+    // «كود تفعيل منتهي»: نفس قاعدة الـ٣٠ يوم اللي في صفحة الحساب
     if (filter == 'expired') list = list.where((r) {
       final inv = inviteByEmail['${r['username']}'.trim().toLowerCase()];
       return _inviteRawState(r) == 'expired' || inviteExpiredByDate(inv);
@@ -7452,7 +7466,7 @@ class _AdminPageState extends State<AdminPage> {
         opt('الكل', filter == 'all', () => setState(() => filter = 'all')),
         opt('نشط', filter == 'active', () => setState(() => filter = 'active')),
         opt('موقوف', filter == 'frozen', () => setState(() => filter = 'frozen')),
-        opt('كود دعوة منتهي', filter == 'expired', () => setState(() => filter = 'expired')),
+        opt('كود تفعيل منتهي', filter == 'expired', () => setState(() => filter = 'expired')),
         const SizedBox(height: 8),
       ]))),
     );
@@ -7569,7 +7583,7 @@ class _AdminPageState extends State<AdminPage> {
         _chip('الكل', filter == 'all', () => setState(() => filter = 'all')),
         _chip('نشط', filter == 'active', () => setState(() => filter = 'active')),
         _chip('موقوف', filter == 'frozen', () => setState(() => filter = 'frozen')),
-        _chip('كود دعوة منتهي', filter == 'expired', () => setState(() => filter = 'expired')),
+        _chip('كود تفعيل منتهي', filter == 'expired', () => setState(() => filter = 'expired')),
       ]),
     ]),
   );
@@ -7703,7 +7717,7 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
     _loadInvite();
   }
 
-  /// كود الدعوة بتاع الحساب ده، بنجيبه من السيرفر مش من القائمة.
+  /// كود التفعيل بتاع الحساب ده، بنجيبه من السيرفر مش من القائمة.
   Future<void> _loadInvite() async {
     try {
       final res = await Supabase.instance.client.rpc('list_invites').timeout(const Duration(seconds: 20));
@@ -7798,13 +7812,13 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
     }
   }
 
-  /// تعطيل كود الدعوة اللي الحساب ده استخدمه.
+  /// تعطيل كود التفعيل اللي الحساب ده استخدمه.
   Future<void> _revokeInvite() async {
     if (busy) return;
     setState(() { busy = true; pending = 'revoke'; });
     final sure = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6),
       title: const Text('تعطيل الكود'),
-      content: Text('كود الدعوة الخاص بـ «${r['shop_name']}» سيعطل، ولن يمكن استخدامه مرة أخرى. هل تريد المتابعة؟'),
+      content: Text('كود التفعيل الخاص بـ «${r['shop_name']}» سيعطل، ولن يمكن استخدامه مرة أخرى. هل تريد المتابعة؟'),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')), FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: danger, foregroundColor: onDanger), child: const Text('تعطيل'))],
     ));
     if (sure != true || !mounted) { if (mounted) setState(() { busy = false; pending = ''; }); return; }
@@ -7937,7 +7951,7 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
           child: Column(children: [
             _line('تاريخ التسجيل', _day(r['created_at'])),
             Divider(height: 1),
-            _line('كود الدعوة', inviteCode.isEmpty ? 'بدون كود' : inviteCode),
+            _line('كود التفعيل', inviteCode.isEmpty ? 'بدون كود' : inviteCode),
             const Divider(height: 1),
             _line('عدد المنتجات', _countOrDash(r['products_count'])),
             Divider(height: 1),
@@ -8093,7 +8107,7 @@ Widget appLockShell(BuildContext ctx, Widget? child) => Directionality(
     valueListenable: AccountStore.instance.revision,
     builder: (_, __, ___) {
       final pin = PinLock.instance;
-      // صفحة كود الدعوة هي الاستثناء الوحيد: لما الدعوة تكون موقوفة بتظهر قبل القفل،
+      // صفحة كود التفعيل هي الاستثناء الوحيد: لما التفعيل تكون موقوفة بتظهر قبل القفل،
       // وبعد ما يتكتب كود جديد صحيح القفل بيظهر. مفيش أي صفحة تانية فوق القفل.
       final inviteFirst = AccountStore.instance.inviteChecked && AccountStore.instance.inviteBlocked;
       final showLock = AccountStore.instance.signedIn && pin.ready && pin.hasPin && !pin.unlocked && !inviteFirst;
@@ -10731,7 +10745,9 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 const Map<String, List<String>> kReleaseNotes = {
   '3.3.7': [
     'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
-    'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر.',
+    'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ومفيش رسائل معلقة بعد تسجيل الخروج.',
+    'شاشة كود التفعيل تفضل ظاهرة للحساب المتوقف، وإدخال كود صحيح يدخّلك التطبيق من غير إعادة تسجيل الدخول.',
+    'تغيير «كود الدعوة» إلى «كود التفعيل» في كل التطبيق.',
   ],
   '3.3.6': [
     'إصلاح مزامنة حركات الجرد: لم يعد يُرسل كود الجهاز لجدول حركات المخزون.',
@@ -10769,7 +10785,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'لقطة التطبيقات الحديثة مقفولة، والتطبيق يفتح على شاشة القفل.',
   ],
   '3.1.14': [
-    'صلاحية كود الدعوة أصبحت تُحسب بالساعة من تاريخ التفعيل، ويتوقف التطبيق بعدها حتى يُفعَّل كود جديد.',
+    'صلاحية كود التفعيل أصبحت تُحسب بالساعة من تاريخ التفعيل، ويتوقف التطبيق بعدها حتى يُفعَّل كود جديد.',
   ],
   '3.1.13': [
     'تم إصلاح منع تصوير الشاشة؛ أصبح يعمل وقت القفل فقط.',
@@ -11981,7 +11997,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   String noteScope = '';
   bool showShopName = false;
 
-  /// عدّاد كود الدعوة بيتحسب من تاريخ الانتهاء المخزّن على السيرفر،
+  /// عدّاد كود التفعيل بيتحسب من تاريخ الانتهاء المخزّن على السيرفر،
   /// فبنجدده كل دقيقة عشان الصفحة المفتوحة ما تفضلش على رقم قديم.
   Timer? _inviteTick;
 
@@ -12176,15 +12192,15 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     await AccountStore.instance.pushPrefs(showInBar: v);
   }
 
-  /// سطر الأيام الفاضلة تحت كود الدعوة — تنازلي حقيقي من تاريخ الانتهاء المخزّن على السيرفر.
+  /// سطر الأيام الفاضلة تحت كود التفعيل — تنازلي حقيقي من تاريخ الانتهاء المخزّن على السيرفر.
   String _inviteDaysLabel() {
     final st = AccountStore.instance;
     final exp = st.inviteExpiresAt ?? st.inviteValidUntil;
     if (exp != null && !DateTime.now().isBefore(exp.toLocal())) {
       return 'انتهى الكود يوم ${DateFormat('yyyy/MM/dd').format(exp.toLocal())}';
     }
-    if (st.inviteBlocked) return 'الحساب محتاج كود دعوة جديد';
-    if (st.inviteValidUntil == null) return 'لا يوجد كود دعوة مفعل بعد';
+    if (st.inviteBlocked) return 'الحساب محتاج كود تفعيل جديد';
+    if (st.inviteValidUntil == null) return 'لا يوجد كود تفعيل مفعل بعد';
     final d = st.inviteDaysLeft;
     if (d <= 0) return 'الكود انتهى';
     if (d == 1) return 'المتبقي يوم واحد';
@@ -12222,7 +12238,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         elevation: 0, color: card, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: lineColor)),
         child: Padding(padding: const EdgeInsets.fromLTRB(14, 14, 14, 16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _head('كود الدعوة', Icons.confirmation_number_outlined),
+          _head('كود التفعيل', Icons.confirmation_number_outlined),
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
