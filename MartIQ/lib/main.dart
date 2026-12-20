@@ -8220,6 +8220,29 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
   bool retryingAll = false;
   List<Map<String, Object?>> rows = [];
 
+  /// عدّاد إعادات مؤقت: أي إعادة (فردية أو جماعية) بتتجمع في نافذة قصيرة،
+  /// وبعد آخر سطر بيطلع ملخص واحد + مزامنة واحدة.
+  int _pendingRetries = 0;
+  Timer? _retryTimer;
+
+  void _queueRetry(int n) {
+    if (n <= 0) return;
+    _pendingRetries += n;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(const Duration(milliseconds: 2500), () {
+      final total = _pendingRetries;
+      _pendingRetries = 0;
+      if (total <= 0) return;
+      SyncService.syncNow();
+      _toast('أُعيدت $total حركة إلى الطابور وستتم المحاولة مع المزامنة');
+    });
+  }
+
+  @override void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
   /// رسالة واحدة بس: أي رسالة قديمة تتشال قبل الجديدة.
   void _toast(String text) {
     if (!mounted) return;
@@ -8240,8 +8263,11 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     }
     await load();
     if (mounted) setState(() => retryingAll = false);
-    if (n > 0) SyncService.syncNow();
-    _toast(n > 0 ? 'أُعيدت $n حركة إلى الطابور وستتم المحاولة مع المزامنة' : 'لا توجد سطور للإعادة');
+    if (n > 0) {
+      _queueRetry(n);
+    } else {
+      _toast('لا توجد سطور للإعادة');
+    }
   }
 
   @override void initState() { super.initState(); load(); }
@@ -8312,8 +8338,11 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
   Future<void> _retry(Map<String, Object?> r) async {
     final n = await ShopDb.instance.retryQuarantined('${r['sync_id']}');
     await load();
-    if (n > 0) SyncService.syncNow();
-    _toast(n > 0 ? 'أُعيدت إلى الطابور، وستُعاد المحاولة مع المزامنة' : 'السطر لم يعد موجودًا');
+    if (n > 0) {
+      _queueRetry(n);
+    } else {
+      _toast('السطر لم يعد موجودًا');
+    }
   }
 
   Future<void> _remove(Map<String, Object?> r) async {
