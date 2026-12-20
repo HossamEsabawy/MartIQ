@@ -7741,8 +7741,31 @@ class BarcodeScanPage extends StatefulWidget {
 class _BarcodeScanPageState extends State<BarcodeScanPage> {
   final MobileScannerController _c = MobileScannerController(formats: const [BarcodeFormat.ean13, BarcodeFormat.ean8, BarcodeFormat.code128, BarcodeFormat.code39, BarcodeFormat.upcA, BarcodeFormat.upcE, BarcodeFormat.itf]);
   bool _done = false;
+  /// حالة الفلاش زي ما الكاميرا بتقولها، مش تخمين من عندنا.
+  bool _torchOn = false;
+  /// الكاميرا مش متاحة (مفيش إذن أو مفيش كاميرا): الفلاش بيتقفل.
+  bool _camDown = false;
 
   @override void dispose() { _c.dispose(); super.dispose(); }
+
+  void _msg(String t) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(t)));
+  }
+
+  /// الفلاش: بنقرأ حالة الكاميرا بعد كل ضغطة، ولو مش مدعوم بنقول للمستخدم بدل ما الزرار يبان شغال وهو مش شغال.
+  Future<void> _toggleTorch() async {
+    if (_camDown) { _msg('الكاميرا غير متاحة، فمفيش فلاش'); return; }
+    try {
+      if (_c.value.torchState == TorchState.unavailable) { _msg('الكاميرا دي مش بتدعم الفلاش'); return; }
+      await _c.toggleTorch();
+      if (!mounted) return;
+      setState(() => _torchOn = _c.value.torchState == TorchState.on);
+    } catch (e) {
+      logIt('MartIQ torch: $e');
+      _msg('تعذر تشغيل الفلاش على الكاميرا دي');
+    }
+  }
 
   void _hit(String raw) {
     final code = ShopDb.normBarcode(raw);
@@ -7759,15 +7782,26 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
         const Spacer(),
         const Text('مسح باركود', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
         const Spacer(),
-        IconButton(tooltip: 'الإضاءة', icon: const Icon(Icons.flashlight_on_outlined, color: Colors.white70), onPressed: () => _c.toggleTorch()),
+        IconButton(
+          tooltip: _torchOn ? 'إطفاء الإضاءة' : 'تشغيل الإضاءة',
+          icon: Icon(_torchOn ? Icons.flashlight_on : Icons.flashlight_off,
+              color: _torchOn ? const Color(0xFFFFD54F) : (_camDown ? Colors.white24 : Colors.white70)),
+          onPressed: _camDown ? null : _toggleTorch,
+        ),
       ])),
       Expanded(child: Center(child: SizedBox(width: 260, height: 170, child: Stack(children: [
         MobileScanner(
           controller: _c,
-          errorBuilder: (ctx, err, child) => Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(
+          errorBuilder: (ctx, err, child) {
+            if (!_camDown) {
+              _camDown = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() {}); });
+            }
+            return Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(
             'الكاميرا غير متاحة. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف ثم حاول مرة أخرى.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.7)))),
+            style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.7))));
+          },
           onDetect: (capture) {
             for (final b in capture.barcodes) {
               final v = b.rawValue ?? '';
