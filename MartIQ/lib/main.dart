@@ -347,7 +347,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.5';
+const appVersion = '3.3.6';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -6167,12 +6167,21 @@ class SyncService {
   }
 
   /// رسالة السيرفر العربي لو موجودة، وإلا رسالة عامة.
-  static String _serverMessage(Object e) {
-    if (e is PostgrestException) {
-      final m = '${e.message}'.trim();
-      if (m.isNotEmpty) return m;
+  /// رسالة الرفض اللي بتظهر للمستخدم: عربية فصحى قصيرة، من غير أي تفاصيل تقنية.
+  /// النص التقني بيتحفظ في سجل التشخيص بس.
+  static String _serverMessage(Object e, {String? table}) {
+    final raw = e is PostgrestException ? '${e.message}'.trim() : '$e'.trim();
+    if (raw.isNotEmpty) logIt('MartIQ sync server message (${table ?? '-'}): $raw');
+    switch (table) {
+      case 'stock_moves': return 'تعذر رفع حركة المخزون، سنعيد المحاولة تلقائيًا';
+      case 'sales': return 'تعذر رفع عملية البيع، سنعيد المحاولة تلقائيًا';
+      case 'returns': return 'تعذر رفع المرتجع، سنعيد المحاولة تلقائيًا';
+      case 'expenses': return 'تعذر رفع المصروف، سنعيد المحاولة تلقائيًا';
+      case 'products': return 'تعذر رفع الصنف، سنعيد المحاولة تلقائيًا';
+      case 'customers': return 'تعذر رفع حساب العميل، سنعيد المحاولة تلقائيًا';
+      case 'suppliers': return 'تعذر رفع حساب المورد، سنعيد المحاولة تلقائيًا';
     }
-    return 'تعذر رفع الحركة، حاول مرة أخرى';
+    return 'تعذر رفع البيانات، سنعيد المحاولة تلقائيًا';
   }
 
   static bool _isPermissionError(Object e) {
@@ -6587,7 +6596,6 @@ class SyncService {
             // الجرد لازم يتبعت ومعاه الجهاز ووقت العدّاد (created_at) عشان السيرفر
             // يطبق الكمية النهائية بس لو الجرد أحدث من آخر حركة على الصنف
             payload['device_id'] = await deviceId();
-            if (kind == 'adjust') payload['device_tag'] = await deviceTag();
           } else if (table == 'sales') {
             payload.addAll({
               'code': '${row['code']}',
@@ -6714,11 +6722,16 @@ class SyncService {
                 logIt('MartIQ sync: sale retry failed: $err');
               }
               if (retried) { done.add('${row['sync_id']}'); continue; }
-              await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e));
+              await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e, table: table));
               await db.db.update('sales', {'dirty': 0}, where: 'sync_id = ?', whereArgs: ['${row['sync_id']}']);
               continue;
             } else if (_isDuplicateError(e)) {
               logIt('MartIQ sync: duplicate row treated as done ($table)');
+            } else if (payload.containsKey('device_tag') && '${e}'.toLowerCase().contains('device_tag')) {
+              // العمود مش موجود على السيرفر: بنبعت الصف من غير كود الجهاز بدل ما المزامنة تعلّق
+              logIt('MartIQ sync: server has no device_tag column on $table, sending without it');
+              payload.remove('device_tag');
+              await client.from(table).upsert(payload);
             } else if (payload.containsKey('order_no') && '${e}'.toLowerCase().contains('order_no')) {
               // العمود غير متوفر بعد على السيرفر: بنبعت الصف من غير الرقم بدل ما المزامنة تقف
               logIt('MartIQ sync: server has no order_no column, sending without it');
@@ -6767,7 +6780,7 @@ class SyncService {
               // السيرفر رفض الصف رفض نهائي (قيد/تحقق، مش مشكلة نت):
               // بيتحجز في sync_rejects وباقي الطابور بيكمل بدل ما يعلق للأبد
               logIt('MartIQ sync: permanent reject on $table (${_serverCode(e)})');
-              await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e));
+              await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e, table: table));
               // مفيش لمس لـ dirty: الصف بيفضل مش متزامن وظاهر، بس مش بيتعاد بشكل تلقائي
             } else if (isAccessGateError(e)) {
               // بوابة الوصول: وقف الرفع، مفيش حجز، والصفوف تفضل dirty
@@ -8219,9 +8232,20 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     return 'سطر';
   }
 
+  /// الرسائل القديمة اللي اتخزنت بنص السيرفر التقني بتتعرض بعربية واضحة،
+  /// والنص الأصلي بيفضل محفوظ في السجل للتشخيص.
+  String _friendly(String msg) {
+    final low = msg.toLowerCase();
+    final technical = low.contains('schema cache') || low.contains('column') || low.contains('relation') ||
+        low.contains('violates') || low.contains('constraint') || low.contains('pgrst') ||
+        low.contains('exception') || RegExp(r'^[\x00-\x7F\s]+$').hasMatch(msg);
+    if (!technical) return msg;
+    return 'تعذر رفع هذا السطر، وسنعيد المحاولة تلقائيًا';
+  }
+
   String _reason(Map<String, Object?> r) {
     final msg = '${r['server_message'] ?? ''}'.trim();
-    if (msg.isNotEmpty && !msg.toLowerCase().contains('exception')) return msg;
+    if (msg.isNotEmpty) return _friendly(msg);
     switch ('${r['server_code'] ?? ''}') {
       case 'MQS01': return 'المخزون على الخادم غير كافٍ لهذه الحركة';
       case 'LOCAL': return 'السطر ناقص بيانات ومحتاج يتسجل من جديد';
