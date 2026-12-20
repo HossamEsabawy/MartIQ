@@ -347,7 +347,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.6';
+const appVersion = '3.3.7';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -2284,7 +2284,9 @@ class _UnsyncedPageState extends State<UnsyncedPage> {
     SyncService.syncNow();
     await _load();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('ستُعاد محاولة رفع ${all.length} عملية')));
+      final m = ScaffoldMessenger.of(context);
+      m.hideCurrentSnackBar();
+      m.showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text('أُعيدت ${all.length} عملية إلى الطابور وستتم المحاولة مع المزامنة')));
     }
   }
 
@@ -3183,6 +3185,24 @@ class ShopDb {
     // «مرفوضة» موجودة في المبيعات بس، وأي صف اتحجز قبل كده بـMQS01 اتعلم إنه محذوف
     if (t == 'sales') values['rejected'] = 0;
     final n = await db.update(t, values, where: 'sync_id = ?', whereArgs: [syncId]);
+    return n;
+  }
+
+  /// إعادة كل الصفوف المحجوزة مرة واحدة وبمعاملة واحدة: كل صف يرجّع للطابور
+  /// (مش محذوف ومش مرفوض) وسطر الحجز يتشال — بدل ١٥٩ عملية منفصلة.
+  Future<int> retryAllQuarantined() async {
+    _ensureWritable();
+    var n = 0;
+    await db.transaction((txn) async {
+      final rejects = await txn.query('sync_rejects');
+      for (final r in rejects) {
+        final t = '${r['table_name']}';
+        final values = <String, Object?>{'dirty': 1, 'deleted': 0};
+        if (t == 'sales') values['rejected'] = 0;
+        n += await txn.update(t, values, where: 'sync_id = ?', whereArgs: ['${r['sync_id']}']);
+      }
+      await txn.delete('sync_rejects');
+    });
     return n;
   }
 
@@ -8197,7 +8217,32 @@ class RejectedRowsPage extends StatefulWidget {
 
 class _RejectedRowsPageState extends State<RejectedRowsPage> {
   bool loading = true;
+  bool retryingAll = false;
   List<Map<String, Object?>> rows = [];
+
+  /// رسالة واحدة بس: أي رسالة قديمة تتشال قبل الجديدة.
+  void _toast(String text) {
+    if (!mounted) return;
+    final m = ScaffoldMessenger.of(context);
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(text)));
+  }
+
+  /// إعادة الكل: دفعة واحدة، مزامنة واحدة، ورسالة واحدة بالعدد الفعلي.
+  Future<void> _retryAll() async {
+    if (retryingAll) return;
+    setState(() => retryingAll = true);
+    var n = 0;
+    try {
+      n = await ShopDb.instance.retryAllQuarantined();
+    } catch (e) {
+      logIt('MartIQ rejects retryAll: $e');
+    }
+    await load();
+    if (mounted) setState(() => retryingAll = false);
+    if (n > 0) SyncService.syncNow();
+    _toast(n > 0 ? 'أُعيدت $n حركة إلى الطابور وستتم المحاولة مع المزامنة' : 'لا توجد سطور للإعادة');
+  }
 
   @override void initState() { super.initState(); load(); }
 
@@ -8268,7 +8313,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     final n = await ShopDb.instance.retryQuarantined('${r['sync_id']}');
     await load();
     if (n > 0) SyncService.syncNow();
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(n > 0 ? 'أُعيدت إلى الطابور، وستُعاد المحاولة مع المزامنة' : 'السطر لم يعد موجودًا')));
+    _toast(n > 0 ? 'أُعيدت إلى الطابور، وستُعاد المحاولة مع المزامنة' : 'السطر لم يعد موجودًا');
   }
 
   Future<void> _remove(Map<String, Object?> r) async {
@@ -8291,7 +8336,12 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
   }
 
   @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
-    appBar: AppBar(title: const Text('السطور المرفوضة')),
+    appBar: AppBar(title: const Text('السطور المرفوضة'), actions: [
+      if (!loading && rows.isNotEmpty)
+        retryingAll
+          ? const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))))
+          : TextButton(onPressed: _retryAll, child: const Text('إعادة الكل')),
+    ]),
     body: loading
       ? const Center(child: CircularProgressIndicator())
       : !signedIn
@@ -10639,6 +10689,14 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.3.7': [
+    'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
+    'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر.',
+  ],
+  '3.3.6': [
+    'إصلاح مزامنة حركات الجرد: لم يعد يُرسل كود الجهاز لجدول حركات المخزون.',
+    'رسائل أخطاء المزامنة أصبحت بالعربية الفصحى دون تفاصيل تقنية، والتفاصيل في سجل التشخيص.',
+  ],
   '3.3.5': [
     'إضافة صفحة «دليل الاستخدام» تشرح كل شاشة خطوة بخطوة، مع بحث داخلي.',
     'وضع «دليل الاستخدام» في أعلى القائمة الجانبية.',
