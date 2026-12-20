@@ -61,29 +61,9 @@ jobs:
       - name: Shrink the APK (arm64 only, R8 full mode, resource shrinking, ar/en)
         working-directory: MartIQ
         run: |
-          python3 - <<'PYEOF'
-import io, re
-p = 'android/app/build.gradle.kts'
-s = io.open(p, encoding='utf-8').read()
-
-# 1) arm64 بس: مكتبة الباركود بتيجي بملفات نظام لكل المعماريات
-if 'abiFilters' not in s:
-    s = s.replace('defaultConfig {', 'defaultConfig {\n        ndk { abiFilters += listOf("arm64-v8a") }', 1)
-
-# 2) R8 full mode + shrinkResources على نسخة الإصدار
-s = re.sub(r'buildTypes \{\s*release \{[^}]*\}', lambda m: m.group(0).replace(
-    'release {', 'release {\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")', 1), s, count=1)
-
-# 3) لغات الواجهة: عربي وإنجليزي بس
-if 'localeFilters' not in s:
-    s = s.replace('android {', 'android {\n    androidResources { localeFilters += listOf("ar", "en") }', 1)
-
-io.open(p, 'w', encoding='utf-8').write(s)
-print(s)
-PYEOF
+          python3 tool/shrink_apk.py
           echo 'android.enableR8.fullMode=true' >> android/gradle.properties
           echo 'android.enableResourceOptimizations=true' >> android/gradle.properties
-          grep -n 'abiFilters\|isMinifyEnabled\|isShrinkResources\|localeFilters' android/app/build.gradle.kts
 
       - name: Launch theme (logo + fixed light background)
         working-directory: MartIQ
