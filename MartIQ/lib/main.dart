@@ -2274,8 +2274,23 @@ class _UnsyncedPageState extends State<UnsyncedPage> {
     await _load();
   }
 
+  /// إعادة كل الصفوف المحجوزة مرة واحدة: كل صف بيرجع لحالة نظيفة، وبعدها مزامنة.
+  Future<void> _retryAll() async {
+    final all = List<Map<String, Object?>>.from(rows);
+    for (final r in all) {
+      await ShopDb.instance.retryQuarantined('${r['sync_id']}');
+    }
+    SyncService.syncNow();
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('ستُعاد محاولة رفع ${all.length} عملية')));
+    }
+  }
+
   @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
-    appBar: AppBar(title: const Text('عمليات لم تتزامن')),
+    appBar: AppBar(title: const Text('عمليات لم تتزامن'), actions: [
+      if (!loading && rows.isNotEmpty) TextButton(onPressed: _retryAll, child: const Text('إعادة الكل')),
+    ]),
     body: loading ? const Center(child: CircularProgressIndicator()) : (rows.isEmpty
       ? Center(child: Text('لا توجد عمليات معلقة', style: TextStyle(color: muted, fontSize: 14)))
       : ListView.separated(
@@ -3155,15 +3170,18 @@ class ShopDb {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  /// إعادة صف محجوز في sync_rejects لطابور المزامنة تاني.
+  /// إعادة صف محجوز في sync_rejects لطابور المزامنة تاني — بحالة نظيفة:
+  /// مش محذوف ومش مرفوض، وجاهز للرفع من جديد.
   Future<int> retryQuarantined(String syncId) async {
     _ensureWritable();
     final rows = await db.query('sync_rejects', where: 'sync_id = ?', whereArgs: [syncId]);
     if (rows.isEmpty) return 0;
     final t = '${rows.first['table_name']}';
-    // بنشيل الحجز بس: الصف dirty = 1 من الأصل، فبيرجع للطابور بنفس sync_id
     await db.delete('sync_rejects', where: 'sync_id = ?', whereArgs: [syncId]);
-    final n = await db.update(t, {'dirty': 1}, where: 'sync_id = ?', whereArgs: [syncId]);
+    final values = <String, Object?>{'dirty': 1, 'deleted': 0};
+    // «مرفوضة» موجودة في المبيعات بس، وأي صف اتحجز قبل كده بـMQS01 اتعلم إنه محذوف
+    if (t == 'sales') values['rejected'] = 0;
+    final n = await db.update(t, values, where: 'sync_id = ?', whereArgs: [syncId]);
     return n;
   }
 
