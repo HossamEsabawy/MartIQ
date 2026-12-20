@@ -2493,8 +2493,9 @@ Future<(List<ActiveDevice>, DateTime?)> cachedDevices() async {
 /// حماية الجلسة: لو السيرفر قال إن الجلسة دي اتقفلت (سقف الجلسات)،
 /// بنخرج ونعرض رسالة واضحة بدل ما المستخدم يشوف محل فاضي.
 Future<void> guardSession() async {
+  // جلسة واحدة لكل حساب: الجلسة اللي اتقفلت بتخرج على طول، من غير أي رسالة.
   if (!await sessionAliveOnServer()) {
-    AccountStore.instance.sessionRevokedNotice = 'الجلسة اتقفلت على جهاز تاني، سجّل دخول تاني.';
+    AccountStore.instance.sessionRevokedNotice = '';
     await AccountStore.instance.signOut();
   }
 }
@@ -4924,6 +4925,8 @@ class AccountStore {
       final auth = Supabase.instance.client.auth;
       final user = auth.currentUser;
       if (user == null) { await _endDeadSession(); return false; }
+      // (٠) فحص مباشر: الجلسة دي لسه هي الجلسة الحالية على السيرفر؟
+      if (!await sessionAliveOnServer()) { await _endDeadSession(); return false; }
       // (أ) getUser مابيجددش التوكن، فلو التوكن منتهي أو قرب يخلص بنجدده الأول.
       final sess = auth.currentSession;
       final exp = sess?.expiresAt;
@@ -4956,7 +4959,8 @@ class AccountStore {
   Future<void> _endDeadSession() async {
     if (!signedIn) return;
     logIt('MartIQ session: server says the session is gone');
-    showAppNotice('انتهت الجلسة، سجل الدخول مرة أخرى');
+    // خروج صامت: من غير أي رسالة
+    sessionRevokedNotice = '';
     try { await signOut(); } catch (_) {}
   }
 
@@ -6289,6 +6293,7 @@ class SyncService {
 
   static Timer? _pullTick;
   static bool _tickBusy = false;
+  static int _tickCount = 0;
 
   /// سحب دوري خفيف كل ١٥ ثانية وهو في المقدمة — شبكة أمان لو الاشتراك اللحظي مات.
   /// لو سحب سابق لسه شغال بيتخطى الدورة (مفيش تراكم).
@@ -6299,6 +6304,12 @@ class SyncService {
       final client = Supabase.instance.client;
       if (client.auth.currentUser == null) return;
       _tickBusy = true;
+      // جلسة واحدة لكل حساب: كل ٣٠ ثانية نتأكد إن الجلسة دي لسه الحالية
+      _tickCount++;
+      if (_tickCount % 2 == 0) {
+        await guardSession();
+        if (client.auth.currentUser == null) { _tickBusy = false; return; }
+      }
       try {
         final prefs = await SharedPreferences.getInstance();
         final failed = <String>[];
