@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.2.1';
+const appVersion = '3.2.2';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -3326,6 +3326,25 @@ class ShopDb {
 
   /// مزامنة «مصدري» في الخلفية: upsert على (user_id, source_code). القراءة على الدوام من المحلي.
   Future<void> syncSourceProducts(dynamic client, String userId) async {
+    // الرفع والسحب منفصلين: فشل الرفع مايمنعش السحب، والعكس.
+    Object? firstError;
+    try {
+      await _pushSourceProducts(client, userId);
+    } catch (e) {
+      logIt('MartIQ source_products push: $e');
+      firstError ??= e;
+    }
+    try {
+      await _pullSourceProducts(client, userId);
+    } catch (e) {
+      logIt('MartIQ source_products pull: $e');
+      firstError ??= e;
+    }
+    // بره بيتسجل في نفس مسار أخطاء المزامنة، والإشعار بيطلع مرة واحدة.
+    if (firstError != null) throw firstError;
+  }
+
+  Future<void> _pushSourceProducts(dynamic client, String userId) async {
     final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: 300);
     for (final row in dirtyRows) {
       // upsert على الدوام مع merge-duplicates: القيد الفريد مش جزئي، والصف المحذوف بيرجع بنفس الطلب
@@ -3340,20 +3359,35 @@ class ShopDb {
       await client.from('source_products').upsert(payload, onConflict: 'user_id,source_code');
       await db.update('source_products', {'dirty': 0}, where: 'source_code = ?', whereArgs: ['${row['source_code']}']);
     }
-    final remote = await client.from('source_products').select('source_code, product_name, updated_at, deleted').eq('user_id', userId);
-    for (final r in (remote as List)) {
-      final m = Map<String, dynamic>.from(r as Map);
-      final code = '${m['source_code']}'.trim();
-      if (code.isEmpty) continue;
-      final local = await db.query('source_products', where: 'source_code = ?', whereArgs: [code], limit: 1);
-      if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
-      final now = DateTime.now().toIso8601String();
-      final del = m['deleted'] == true ? 1 : 0;
-      if (local.isEmpty) {
-        await db.insert('source_products', {'source_code': code, 'product_name': '${m['product_name'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
-      } else {
-        await db.update('source_products', {'product_name': '${m['product_name'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'source_code = ?', whereArgs: [code]);
+  }
+
+  /// سحب «مصدري» بصفحات زي باقي الجداول: من غير range السيرفر بيقطع عند ١٠٠٠ صف.
+  Future<void> _pullSourceProducts(dynamic client, String userId) async {
+    var offset = 0;
+    while (true) {
+      final remote = await client
+          .from('source_products')
+          .select('source_code, product_name, updated_at, deleted')
+          .eq('user_id', userId)
+          .order('updated_at', ascending: true)
+          .range(offset, offset + 499);
+      final page = remote as List;
+      for (final r in page) {
+        final m = Map<String, dynamic>.from(r as Map);
+        final code = '${m['source_code']}'.trim();
+        if (code.isEmpty) continue;
+        final local = await db.query('source_products', where: 'source_code = ?', whereArgs: [code], limit: 1);
+        if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
+        final now = DateTime.now().toIso8601String();
+        final del = m['deleted'] == true ? 1 : 0;
+        if (local.isEmpty) {
+          await db.insert('source_products', {'source_code': code, 'product_name': '${m['product_name'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
+        } else {
+          await db.update('source_products', {'product_name': '${m['product_name'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'source_code = ?', whereArgs: [code]);
+        }
       }
+      if (page.length < 500) break;
+      offset += 500;
     }
   }
 
@@ -6665,9 +6699,19 @@ class SyncService {
       AccountStore.instance.bumpRevision();
       try {
         await db.syncSourceProducts(client, user.id);
+        if (prefs.getBool(accountScopedKey('src_sync_failed')) ?? false) {
+          await prefs.setBool(accountScopedKey('src_sync_failed'), false);
+        }
         try { await db.syncProductBarcodes(client, user.id); } catch (e) { logIt('MartIQ barcode sync: $e'); }
       } catch (e) {
-        logIt('MartIQ source_products sync: $e'); // متوقفش باقي المزامنة
+        // متوقفش باقي المزامنة، بس لازم المستخدم يعرف — مرة واحدة لحد ما ينجح
+        logIt('MartIQ source_products sync: $e');
+        AccountStore.instance.notePermissionError(e);
+        if (lastErrorDetail.isEmpty) await _rememberError('source_products', e);
+        if (!(prefs.getBool(accountScopedKey('src_sync_failed')) ?? false)) {
+          await prefs.setBool(accountScopedKey('src_sync_failed'), true);
+          showAppNotice('«مصدري» لم يتزامن، حاول بعد قليل');
+        }
       }
       if (accessGone) {
         logIt('MartIQ sync: access gate closed the run');
