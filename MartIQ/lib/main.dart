@@ -3450,20 +3450,32 @@ class ShopDb {
       await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
       await db.update('product_barcodes', {'dirty': 0}, where: 'barcode = ?', whereArgs: ['${row['barcode']}']);
     }
-    final remote = await client.from('product_barcodes').select('barcode, product_code, updated_at, deleted').eq('user_id', userId);
-    for (final r in (remote as List)) {
-      final m = Map<String, dynamic>.from(r as Map);
-      final b = '${m['barcode']}'.trim();
-      if (b.isEmpty) continue;
-      final local = await db.query('product_barcodes', where: 'barcode = ?', whereArgs: [b], limit: 1);
-      if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
-      final now = DateTime.now().toIso8601String();
-      final del = m['deleted'] == true ? 1 : 0;
-      if (local.isEmpty) {
-        await db.insert('product_barcodes', {'barcode': b, 'product_code': '${m['product_code'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
-      } else {
-        await db.update('product_barcodes', {'product_code': '${m['product_code'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'barcode = ?', whereArgs: [b]);
+    // سحب بصفحات زي باقي الجداول: من غير range السيرفر بيقطع عند ١٠٠٠ صف
+    var offset = 0;
+    while (true) {
+      final remote = await client
+          .from('product_barcodes')
+          .select('barcode, product_code, updated_at, deleted')
+          .eq('user_id', userId)
+          .order('updated_at', ascending: true)
+          .range(offset, offset + 499);
+      final page = remote as List;
+      for (final r in page) {
+        final m = Map<String, dynamic>.from(r as Map);
+        final b = '${m['barcode']}'.trim();
+        if (b.isEmpty) continue;
+        final local = await db.query('product_barcodes', where: 'barcode = ?', whereArgs: [b], limit: 1);
+        if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
+        final now = DateTime.now().toIso8601String();
+        final del = m['deleted'] == true ? 1 : 0;
+        if (local.isEmpty) {
+          await db.insert('product_barcodes', {'barcode': b, 'product_code': '${m['product_code'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
+        } else {
+          await db.update('product_barcodes', {'product_code': '${m['product_code'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'barcode = ?', whereArgs: [b]);
+        }
       }
+      if (page.length < 500) break;
+      offset += 500;
     }
   }
 
