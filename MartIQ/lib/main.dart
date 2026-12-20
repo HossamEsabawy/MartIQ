@@ -346,7 +346,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.1';
+const appVersion = '3.3.2';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -3188,8 +3188,9 @@ class ShopDb {
     return rows.isEmpty ? null : rows.first;
   }
 
-  Future<List<Map<String, Object?>>> sourceProducts({int limit = 500}) =>
-      db.query('source_products', where: 'deleted = 0', orderBy: 'CAST(source_code AS INTEGER) ASC, source_code ASC', limit: limit);
+  /// كل أكواد «مصدري» — مفيش سقف. العرض في الشاشة بيتم على دفعات.
+  Future<List<Map<String, Object?>>> sourceProducts() =>
+      db.query('source_products', where: 'deleted = 0', orderBy: 'CAST(source_code AS INTEGER) ASC, source_code ASC');
 
   Future<void> saveSourceProduct(String code, String name) async {
     _ensureWritable();
@@ -9238,8 +9239,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       AccountStore.instance.bumpRevision();
       if (!closed && mounted) { await Future<void>.delayed(const Duration(milliseconds: 700)); if (mounted) Navigator.of(context, rootNavigator: true).pop(); }
       if (mounted) { setState(() {}); _msg(parts.isEmpty ? 'تمت استعادة البيانات بنجاح' : 'تمت الاستعادة: ${parts.join(' · ')}'); }
-      // عقد المخزون §10: أول مزامنة بعد الاسترجاع بتعمل سحب كامل قبل أي رفع
-      if (cloudReady) SyncService.syncNow();
+      // عقد المخزون §10: أول مزامنة بعد الاسترجاع بتعمل سحب كامل قبل أي رفع.
+      // لازم نفكّ الإيقاف قبل النداء، وإلا syncNow بترجع فورًا من غير ما ترفع حاجة.
+      SyncService.paused = false;
+      if (cloudReady) await SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ restore: $e');
       if (mounted) {
@@ -12207,6 +12210,7 @@ class _StockPageState extends State<StockPage> {
   int mode = 0;
   List<Map<String, Object?>> products = [];
   List<Map<String, Object?>> sources = [];
+  int srcShown = 300;
   bool loading = true;
   final srcCode = TextEditingController(), srcName = TextEditingController();
 
@@ -12482,8 +12486,8 @@ class _StockPageState extends State<StockPage> {
             const SizedBox(width: 30),
           ]),
         ),
-        // جدول الأكواد بيتعرض كامل من أول مرة — مفيش «عرض المزيد» هنا
-        ...sources.map((r) => Container(
+        // الأكواد كلها متاحة: بنعرض دفعة ونزودها بالزر — مفيش سقف على البيانات
+        ...sources.take(srcShown).map((r) => Container(
           padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
           decoration: BoxDecoration(border: Border(top: BorderSide(color: line))),
           child: Row(children: [
@@ -12493,6 +12497,14 @@ class _StockPageState extends State<StockPage> {
             SizedBox(width: 30, child: InkWell(onTap: () => _deleteSource('${r['source_code']}', '${r['product_name']}'), child: Icon(Icons.delete_outline, size: 17, color: danger))),
           ]),
         )),
+        if (sources.length > srcShown)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Center(child: TextButton(
+              onPressed: () => setState(() => srcShown += 300),
+              child: Text('عرض المزيد (${sources.length - srcShown} متبقي)', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            )),
+          ),
       ],
     ]),
   );
