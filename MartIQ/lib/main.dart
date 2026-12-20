@@ -345,9 +345,9 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.15';
+const appVersion = '3.1.18';
 const int appBuildNumber = 77;
-const String appBuildDate = '2026-12-19';
+const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
 const commonPasswords = <String>{
   '12345678','123456789','1234567890','password','password1','qwerty123','11111111',
@@ -2370,7 +2370,7 @@ class _UnsyncedPageState extends State<UnsyncedPage> {
   @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
     appBar: AppBar(title: const Text('عمليات لم تتزامن')),
     body: loading ? const Center(child: CircularProgressIndicator()) : (rows.isEmpty
-      ? Center(child: Text('مفيش عمليات معلقة', style: TextStyle(color: muted, fontSize: 14)))
+      ? Center(child: Text('لا توجد عمليات معلقة', style: TextStyle(color: muted, fontSize: 14)))
       : ListView.separated(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
           itemCount: rows.length,
@@ -2513,7 +2513,8 @@ Future<void> touchLastSeen({bool force = false}) async {
     final last = DateTime.tryParse(prefs.getString(key) ?? '');
     final sameDay = last != null && last.year == now.year && last.month == now.month && last.day == now.day;
     if (!force && last != null && sameDay && now.difference(last) < const Duration(minutes: 10)) return;
-    await Supabase.instance.client.from('profiles').update({'last_seen_at': now.toUtc().toIso8601String()}).eq('user_id', uid);
+    // نبضة آخر فتح: دالة على السيرفر عشان ماتتقفلش ببوابة الدعوة ولا بسياسات الجدول
+    await Supabase.instance.client.rpc('martiq_touch_last_seen').timeout(const Duration(seconds: 10));
     await prefs.setString(key, now.toIso8601String());
   } catch (e) {
     logIt('MartIQ last seen: $e');
@@ -6832,6 +6833,8 @@ class _AdminPageState extends State<AdminPage> {
         data = (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       } catch (e) {
         logIt('MartIQ admin overview: $e');
+        // رفض الصلاحية مش مشكلة نت: مانروحش نقرا الجدول بدل الدالة
+        if ('$e'.toLowerCase().contains('not allowed')) rethrow;
         final res = await Supabase.instance.client.from('profiles').select().order('created_at', ascending: false);
         data = (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       }
@@ -10102,6 +10105,14 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.1.18': [
+    'إصلاح خصم المخزون مرتين عند استرجاع عملية، وإصلاح تعارض الكميات بين الأجهزة.',
+    'إصلاح توقف المخزون عن الظهور بعد خمس جلسات، ورجوع السطور المحذوفة.',
+    'كارت الجهاز بقى واحد لكل جهاز، و«الجهاز الحالي» بيظهر مرة واحدة.',
+    'الآلة الحاسبة بتفتح بنفس مظهر التطبيق من أول مرة، والأرقام بترتيبها الصحيح من اليمين لليسار.',
+    '«آخر نشاط» في شاشة مدير الحسابات بقى بيتحدث مع كل فتح للتطبيق.',
+    'تحسين نصوص شاشة عمليات المزامنة، وعلامة ✓ في خانة كود الجهاز.',
+  ],
   '3.1.15': [
     'رقم الأوردر الجديد بيبدأ بكود الجهاز، مثل AB-10001، وتقدر تغيّر الكود من إعدادات الحساب.',
     'مزامنة تلقائية في الخلفية أربع مرات في اليوم: ١٢ ص، ٦ ص، ١٢ م، ٦ م.',
@@ -10888,7 +10899,7 @@ class _DeviceTagPageState extends State<DeviceTagPage> {
       }
     }
     if (!mounted) return;
-    setState(() { current = t; busy = false; ok = 'تم. الأوردرات الجديدة هتاخد الكود $t'; });
+    setState(() { current = t; busy = false; ok = 'تم تحديث الكود'; });
   }
 
   @override Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
@@ -10952,7 +10963,7 @@ class SettingsPage extends StatelessWidget {
       _entry(context, Icons.tune_outlined, 'التخصيص', 'مظهر التطبيق والعملة', const AppearanceSettingsPage()),
       const SizedBox(height: 12),
       const SizedBox(height: 12),
-      _entry(context, Icons.sync_problem_outlined, 'عمليات لم تتزامن', 'عمليات اترفضت وقت الرفع وتحتاج مراجعة', const UnsyncedPage()),
+      _entry(context, Icons.sync_problem_outlined, 'عمليات لم تتزامن', 'عمليات تم رفضها أثناء المزامنة وتحتاج مراجعة', const UnsyncedPage()),
     ]),
   ));
 }
@@ -11503,7 +11514,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       } catch (e) { logIt('MartIQ device tag save: $e'); }
     }
     if (!mounted) return;
-    setState(() { busyTag = false; devTag.text = t; devTagOk = 'تم. الأوردرات الجديدة هتاخد $t'; });
+    setState(() { busyTag = false; devTag.text = t; devTagOk = 'تم تحديث الكود'; });
   }
 
   Future<void> _saveShop() async {
@@ -11709,15 +11720,27 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             maxLength: 2,
             textDirection: TextDirection.ltr,
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 3, color: navy),
-            decoration: _acctDeco('مثال: AB أو A1').copyWith(counterText: '', hintStyle: TextStyle(fontSize: 13, letterSpacing: 0, color: muted.withValues(alpha: .55))),
+            decoration: _acctDeco('مثال: AB أو A1').copyWith(
+              counterText: '',
+              hintStyle: TextStyle(fontSize: 13, letterSpacing: 0, color: muted.withValues(alpha: .55)),
+              // علامة صح صغيرة على طرف الخانة لما الكود صالح (مش بتزحزح النص)
+              suffixIcon: isValidDeviceTag(devTag.text.trim().toUpperCase())
+                  ? Padding(padding: const EdgeInsetsDirectional.only(end: 10), child: Icon(Icons.check_circle_rounded, size: 16, color: sage))
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 20),
+            ),
             onChanged: (v) {
               final up = v.toUpperCase();
               if (up != v) devTag.value = TextEditingValue(text: up, selection: TextSelection.collapsed(offset: up.length));
+              setState(() {}); // تحديث علامة الصح مع الكتابة
             },
           ),
           Padding(padding: const EdgeInsets.only(top: 2), child: Text('يسمح بحرفين فقط: حرف كبير + حرف أو رقم', style: TextStyle(fontSize: 11, color: muted))),
           if (devTagErr.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(devTagErr, style: TextStyle(fontSize: 11.5, color: danger))),
-          if (devTagOk.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(devTagOk, style: TextStyle(fontSize: 11.5, color: sage))),
+          if (devTagOk.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
+            Text(devTagOk, style: TextStyle(fontSize: 11.5, color: sage)),
+            if (devTag.text.trim().isNotEmpty) Padding(padding: const EdgeInsets.only(right: 4), child: Text(devTag.text.trim().toUpperCase(), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: sage, letterSpacing: 1))),
+          ])),
           const SizedBox(height: 6),
           SizedBox(width: double.infinity, child: FilledButton(onPressed: busyTag ? null : _saveTag, style: FilledButton.styleFrom(backgroundColor: _acctButtonFill, foregroundColor: onBrand, minimumSize: const Size(0, 46), disabledBackgroundColor: _acctButtonFill.withValues(alpha: .55), disabledForegroundColor: onBrand), child: const Text('حفظ الكود', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
         ])),
