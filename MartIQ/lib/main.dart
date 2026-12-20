@@ -12017,11 +12017,11 @@ class _StockPageState extends State<StockPage> {
 
   String _srcCodeErr = '';
   /// زر «امسح» اللي جوه الخانة.
-  Widget _scanChip(VoidCallback onTap, {bool compact = false}) => IconButton(
+  Widget _scanChip(VoidCallback onTap, {bool compact = false, bool tiny = false}) => IconButton(
     tooltip: 'مسح باركود',
     padding: EdgeInsets.zero,
-    constraints: BoxConstraints(minWidth: compact ? 28 : 34, minHeight: compact ? 28 : 34),
-    icon: Icon(Icons.qr_code_scanner, size: compact ? 17 : 19, color: sage),
+    constraints: BoxConstraints(minWidth: tiny ? 24 : (compact ? 30 : 34), minHeight: tiny ? 24 : (compact ? 30 : 34)),
+    icon: Icon(Icons.qr_code_scanner, size: tiny ? 15 : (compact ? 17 : 19), color: sage),
     onPressed: onTap,
   );
 
@@ -12175,14 +12175,13 @@ class _StockPageState extends State<StockPage> {
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
         child: Row(children: [
-          Expanded(flex: 5, child: TextField(controller: srcCode, keyboardType: TextInputType.number, inputFormatters: codeFieldFormatters(max4: true), onChanged: (v) => setState(() => _srcCodeErr = (v.trim().isEmpty || (codes4Only.value ? newCodeOk(v) : codeIsDigits(v))) ? '' : (codes4Only.value ? newCodeMsg : codeDigitsMsg)), decoration: InputDecoration(hintText: 'كود المصدر', hintStyle: const TextStyle(fontSize: 11.5), errorText: _srcCodeErr.isEmpty ? null : _srcCodeErr, errorStyle: TextStyle(fontSize: 10, color: danger), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-  _scanChip(_scanForSource, compact: true),
-  if (srcCode.text.isNotEmpty) IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 28, minHeight: 28), icon: const Icon(Icons.close, size: 15), onPressed: () { srcCode.clear(); setState(() {}); }),
-]), suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)), onSubmitted: _lookupSource)),
+          Expanded(flex: 5, child: TextField(controller: srcCode, keyboardType: TextInputType.number, inputFormatters: codeFieldFormatters(max4: true), onChanged: (v) => setState(() => _srcCodeErr = (v.trim().isEmpty || (codes4Only.value ? newCodeOk(v) : codeIsDigits(v))) ? '' : (codes4Only.value ? newCodeMsg : codeDigitsMsg)), decoration: InputDecoration(hintText: 'كود المصدر', hintStyle: const TextStyle(fontSize: 11.5), errorText: _srcCodeErr.isEmpty ? null : _srcCodeErr, errorStyle: TextStyle(fontSize: 10, color: danger), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: srcCode.text.isEmpty ? null : IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 26, minHeight: 26), icon: const Icon(Icons.close, size: 15), onPressed: () { srcCode.clear(); setState(() {}); }), suffixIconConstraints: const BoxConstraints(minWidth: 26, minHeight: 26), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)), onSubmitted: _lookupSource)),
           const SizedBox(width: 6),
           Expanded(flex: 5, child: TextField(controller: srcName, onChanged: (_) => setState(() {}), decoration: InputDecoration(hintText: 'اسم الصنف', hintStyle: const TextStyle(fontSize: 11.5), isDense: true, filled: true, fillColor: fieldBg, suffixIcon: srcName.text.isEmpty ? null : IconButton(tooltip: 'مسح', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 28, minHeight: 28), icon: const Icon(Icons.close, size: 15), onPressed: () { srcName.clear(); setState(() {}); }), suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)))),
           const SizedBox(width: 6),
           SizedBox(height: 46, child: FilledButton(onPressed: _addSource, style: FilledButton.styleFrom(minimumSize: const Size(56, 46), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))), child: const Text('حفظ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)))),
+          const SizedBox(width: 4),
+          SizedBox(width: 34, height: 46, child: IconButton(tooltip: 'مسح باركود', padding: EdgeInsets.zero, icon: Icon(Icons.qr_code_scanner, size: 20, color: sage), onPressed: _scanForSource)),
         ]),
       ),
       if (sources.isEmpty)
@@ -12931,7 +12930,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
   /// كارت البيع: كارت واحد — كود الصنف، اسم الصنف، الكمية والسعر جنب بعض، وزرار بيع بعرض الكارت.
   Widget _saleBar() => MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    _cardField(saleCode, 'كود الصنف', icon: Icons.qr_code_scanner, max4: true, errorText: _saleCodeErr.isEmpty ? null : _saleCodeErr, onChanged: _onSaleCodeChanged, onScan: _scanForSale),
+    _cardField(saleCode, 'كود الصنف', max4: true, errorText: _saleCodeErr.isEmpty ? null : _saleCodeErr, onChanged: _onSaleCodeChanged, onScan: _scanForSale),
     const SizedBox(height: 10),
     _cardField(saleName, 'اسم الصنف', icon: Icons.inventory_2_outlined, onChanged: _onSaleNameChanged),
     const SizedBox(height: 10),
@@ -13055,7 +13054,7 @@ class _InventoryPageState extends State<InventoryPage> {
         ),
         const SizedBox(height: 8),
         Row(children: [
-          Expanded(flex: 4, child: _barField(code, 'الكود', scan: true, max4: true, onScan: _scanForAdd, errorText: _codeErr.isEmpty ? null : _codeErr, onChanged: (v) { setState(() => _checkCode(code, (e) => _codeErr = e, newCode: true)); if (codeIsDigits(v) || v.trim().isEmpty) _fillNameFromSource(v); })),
+          Expanded(flex: 4, child: _barField(code, 'الكود', max4: true, onScan: _scanForAdd, errorText: _codeErr.isEmpty ? null : _codeErr, onChanged: (v) { setState(() => _checkCode(code, (e) => _codeErr = e, newCode: true)); if (codeIsDigits(v) || v.trim().isEmpty) _fillNameFromSource(v); })),
           const SizedBox(width: 6),
           Expanded(flex: 6, child: _barField(name, 'الصنف', onChanged: (_) => _nameAuto = false)),
         ]),
