@@ -345,7 +345,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.1.16';
+const appVersion = '3.1.15';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-19';
 const developerName = 'Hossam Elsabawy';
@@ -468,6 +468,10 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
     final c = res['code'];
     if (c is String && c.trim().isNotEmpty) code = c.trim();
   }
+  // حساب مستثنى من الدعوات (مالك/أدمن/حساب قديم): مفتوح من غير تاريخ انتهاء
+  if (valid == true && reason == 'exempt') {
+    return InviteDecision(blocked: false, reason: 'exempt', expiresAt: until ?? DateTime.now().add(const Duration(days: 3650)), serverNow: serverNow, code: code);
+  }
   // مفيش «سليم» افتراضي ومفيش تاريخ مخترع: أي رد مش مفهوم = مقفول
   if (valid == null || (valid == true && until == null)) {
     return InviteDecision(blocked: true, reason: 'unknown', code: code, incomplete: true);
@@ -512,6 +516,9 @@ Future<bool> ensureCloud({bool sync = true}) async {
     // الجلسة الحقيقية بقت معروفة: نضمن إن الملف المفتوح بتاع صاحبها قبل أي مزامنة
     await ShopDb.instance.ensureFor(AccountStore.instance.sessionKey);
     if (sync) SyncService.syncNow();
+    // آخر فتح للتطبيق + التأكد إن الجلسة لسه سارية
+    unawaited(touchLastSeen());
+    unawaited(guardSession());
     return true;
   } catch (e) {
     logIt('MartIQ cloud init: $e');
@@ -2463,6 +2470,47 @@ Future<(List<ActiveDevice>, DateTime?)> cachedDevices() async {
   }
 }
 
+/// حماية الجلسة: لو السيرفر قال إن الجلسة دي اتقفلت (سقف الجلسات)،
+/// بنخرج ونعرض رسالة واضحة بدل ما المستخدم يشوف محل فاضي.
+Future<void> guardSession() async {
+  if (!await sessionAliveOnServer()) {
+    AccountStore.instance.sessionRevokedNotice = 'الجلسة اتقفلت على جهاز تاني، سجّل دخول تاني.';
+    await AccountStore.instance.signOut();
+  }
+}
+
+/// الجلسة الحالية لسه سارية على السيرفر؟ (سقف الجلسات بيسقط الأقدم)
+Future<bool> sessionAliveOnServer() async {
+  try {
+    if (!cloudReady) return true;
+    if (Supabase.instance.client.auth.currentUser == null) return true;
+    final r = await Supabase.instance.client.rpc('session_is_current').timeout(const Duration(seconds: 10));
+    return r == true;
+  } catch (e) {
+    logIt('MartIQ session check: $e');
+    return true; // مفيش نت: منقفلش على المستخدم
+  }
+}
+
+/// آخر فتح للتطبيق: بيتكتب على البروفايل مع throttle (١٠ دقايق)، وأول فتح في اليوم دايمًا.
+Future<void> touchLastSeen({bool force = false}) async {
+  try {
+    if (!cloudReady) return;
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = accountScopedKey('last_seen_sent');
+    final now = DateTime.now();
+    final last = DateTime.tryParse(prefs.getString(key) ?? '');
+    final sameDay = last != null && last.year == now.year && last.month == now.month && last.day == now.day;
+    if (!force && last != null && sameDay && now.difference(last) < const Duration(minutes: 10)) return;
+    await Supabase.instance.client.from('profiles').update({'last_seen_at': now.toUtc().toIso8601String()}).eq('user_id', uid);
+    await prefs.setString(key, now.toIso8601String());
+  } catch (e) {
+    logIt('MartIQ last seen: $e');
+  }
+}
+
 /// كود الجهاز: حرف لاتين كبير + حرف أو رقم (AB أو A1) بيتحطوا قبل رقم الأوردر الجديد.
 /// الأوردرات القديمة (OR-10001) بتفضل بأرقامها زي ما هي.
 const String kDeviceTagKey = 'device_tag';
@@ -2607,6 +2655,8 @@ Future<void> ensureSyncColumns(Database d) async {
     if (t == 'stock_moves' && !names.contains('type')) await d.execute("ALTER TABLE stock_moves ADD COLUMN type TEXT");
     // الكمية النهائية في حركة الجرد (السيرفر بيظبط عليها)
     if (t == 'stock_moves' && !names.contains('target_qty')) await d.execute('ALTER TABLE stock_moves ADD COLUMN target_qty REAL');
+    // صفوف جاية من استرجاع نسخة احتياطية: الكمية متحسوبة أصلاً على السيرفر
+    if (t == 'stock_moves' && !names.contains('restored')) await d.execute('ALTER TABLE stock_moves ADD COLUMN restored INTEGER NOT NULL DEFAULT 0');
     if (t == 'expenses' && !names.contains('due_date')) await d.execute("ALTER TABLE expenses ADD COLUMN due_date TEXT");
     if ((t == 'expenses' || t == 'customers' || t == 'suppliers') && !names.contains('paid')) await d.execute('ALTER TABLE $t ADD COLUMN paid INTEGER NOT NULL DEFAULT 0');
     // مردود اتسجل قبل بداية المخزون على السيرفر: بيتحسب في الأرباح بس من غير حركة مخزون
@@ -3644,6 +3694,8 @@ class ShopDb {
           for (final row in values) {
             if (row is Map) {
               final item = Map<String, Object?>.from(row.map((k, v) => MapEntry(k.toString(), v)));
+              // حركات المخزون الجاية من نسخة احتياطية متطبقة أصلاً: منخليش السيرفر يخصمها تاني
+              if (table == 'stock_moves') item['restored'] = 1;
               await txn.insert(table, item, conflictAlgorithm: ConflictAlgorithm.replace);
             }
           }
@@ -4048,6 +4100,8 @@ class AccountStore {
   /// لحظة التفعيل — أي بيعة/حركة أقدم منها مش بتتحسب على السيرفر.
   String stockEpoch = '';
   bool inviteBlocked = false;
+  /// رسالة تظهر في شاشة الدخول لما الجلسة تتقفل من جهاز تاني
+  String sessionRevokedNotice = '';
   String inviteReason = '';
   /// اتحققنا من حالة الدعوة خلاص؟ مفيش أي واجهة بيانات قبل ما دي تبقى true.
   bool inviteChecked = false;
@@ -5560,6 +5614,10 @@ class _AccountFormPageState extends State<AccountFormPage> {
       brandWordmark(size: 26, weight: FontWeight.w800),
       SizedBox(height: 4),
       Text(otpStage ? (recoveryMode ? 'استعادة كلمة المرور' : 'تأكد من بريدك الإلكتروني') : (isSetup ? 'إنشاء حساب جديد' : 'تسجيل الدخول'), style: TextStyle(color: muted)),
+      if (AccountStore.instance.sessionRevokedNotice.isNotEmpty) ...[
+        SizedBox(height: 10),
+        Container(padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8), decoration: BoxDecoration(color: danger.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)), child: Text(AccountStore.instance.sessionRevokedNotice, textAlign: TextAlign.center, style: TextStyle(color: navy, fontSize: 12.5, height: 1.5))),
+      ],
       SizedBox(height: 18),
       Card(elevation: 0, color: card, child: Padding(padding: EdgeInsets.fromLTRB(18, 22, 18, 14), child: otpStage ? Column(children: [
         Container(width: 66, height: 66, decoration: BoxDecoration(color: sage.withValues(alpha: .14), shape: BoxShape.circle), child: Icon(recoveryMode ? Icons.lock_reset_rounded : Icons.mark_email_read_outlined, color: sage, size: 32)),
@@ -6190,6 +6248,8 @@ class SyncService {
               'unit_cost': numOf(row['unit_cost']),
               'total_cost': round2(numOf(row['total_cost'])),
             });
+            // صف مستورد من نسخة احتياطية: السيرفر ما يطبّقش الكمية تاني
+            if ((row['restored'] as int? ?? 0) == 1) payload['restored'] = true;
             // الجرد بيكتب الكمية النهائية كمان: السيرفر بيظبط عليها بدل الفرق
             final tq = row['target_qty'];
             if (tq != null) payload['target_qty'] = numOf(tq);
@@ -10019,12 +10079,6 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
-  '3.1.16': [
-    'شاشة «الأجهزة النشطة»: كل أجهزتك وآخر ظهور لكل جهاز.',
-    'كود الجهاز بقى مستقلاً لكل حساب على نفس الهاتف.',
-    'تنبيه عند تعارض كود الجهاز بدل تغييره تلقائياً.',
-    'أيقونة زر الحاسبة الجديدة في الوضع الفاتح.',
-  ],
   '3.1.15': [
     'رقم الأوردر الجديد بيبدأ بكود الجهاز، مثل AB-10001، وتقدر تغيّر الكود من إعدادات الحساب.',
     'مزامنة تلقائية في الخلفية أربع مرات في اليوم: ١٢ ص، ٦ ص، ١٢ م، ٦ م.',
