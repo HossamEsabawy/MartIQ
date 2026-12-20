@@ -3313,6 +3313,17 @@ class ShopDb {
     return n.toString().padLeft(4, '0');
   }
 
+  /// مين حاجز الكود ده: المخزون ولا المترجم، واسم الصنف. null لو الكود فاضي.
+  Future<Map<String, String>?> codeOwner(String code) async {
+    final c = code.trim();
+    if (c.isEmpty) return null;
+    final p = await db.query('products', columns: ['name'], where: 'code = ? AND deleted = 0', whereArgs: [c], limit: 1);
+    if (p.isNotEmpty) return {'where': 'stock', 'name': '${p.first['name'] ?? ''}'};
+    final s = await db.query('source_products', columns: ['product_name'], where: 'source_code = ? AND deleted = 0', whereArgs: [c], limit: 1);
+    if (s.isNotEmpty) return {'where': 'source', 'name': '${s.first['product_name'] ?? ''}'};
+    return null;
+  }
+
   /// مزامنة «مصدري» في الخلفية: upsert على (user_id, source_code). القراءة على الدوام من المحلي.
   Future<void> syncSourceProducts(dynamic client, String userId) async {
     final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: 300);
@@ -12115,6 +12126,26 @@ class _StockPageState extends State<StockPage> {
     }
     if (_srcCodeErr.isNotEmpty) setState(() => _srcCodeErr = '');
     try {
+      // الكود قابل للتعديل اليدوي: لو المستخدم كتب كود محجوز، بنقول لمين ونقترح أول كود فاضي
+      final owner = await ShopDb.instance.codeOwner(srcCode.text);
+      final ownerName = '${owner?['name'] ?? ''}'.trim();
+      if (owner != null && ownerName.isNotEmpty && nameKey(ownerName) != nameKey(srcName.text)) {
+        final free = await ShopDb.instance.nextSourceCode();
+        if (!mounted) return;
+        final useFree = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          backgroundColor: card,
+          titleTextStyle: TextStyle(color: navy, fontSize: 16.5, fontWeight: FontWeight.w800),
+          contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
+          title: const Text('الكود محجوز'),
+          content: Text('الكود ${srcCode.text.trim()} محجوز لـ «$ownerName». أول كود فاضي $free — تحب تستخدمه؟'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('أكتب كود تاني')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
+          ],
+        ));
+        if (useFree == true && mounted) setState(() { srcCode.text = free; _srcCodeErr = ''; });
+        return;
+      }
       await ShopDb.instance.saveSourceProduct(srcCode.text, srcName.text);
       if (_pendingSrcBarcode.isNotEmpty) {
         try { await ShopDb.instance.saveBarcode(_pendingSrcBarcode, srcCode.text); } catch (e) { logIt('MartIQ src barcode save: $e'); }
@@ -12739,6 +12770,24 @@ class _InventoryPageState extends State<InventoryPage> {
         }
       } else {
         final same = rows.where((r) => '${r['code']}'.trim().toLowerCase() == typedCode.toLowerCase()).toList();
+        if (same.isNotEmpty && nameKey('${same.first['name']}') != nameKey(typedName)) {
+          // الكود مكتوب بإيد والمستخدم شايف إنه بيضيف صنف جديد: بنقول لمين الكود ونقترح فاضي
+          final free = await ShopDb.instance.nextSourceCode();
+          if (!mounted) return;
+          final useFree = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+            backgroundColor: card,
+            titleTextStyle: TextStyle(color: navy, fontSize: 16.5, fontWeight: FontWeight.w800),
+            contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
+            title: const Text('الكود محجوز'),
+            content: Text('الكود $typedCode محجوز لـ «${same.first['name']}». أول كود فاضي $free — تحب تستخدمه؟'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('أكتب كود تاني')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
+            ],
+          ));
+          if (useFree == true && mounted) setState(() { code.text = free; _codeErr = ''; });
+          return;
+        }
         if (same.isNotEmpty) before = numOf(same.first['quantity']);
       }
       await ShopDb.instance.upsertStock(code: sku, name: nameToWrite, qty: addQty, purchaseCost: addCost, salePrice: addPrice);

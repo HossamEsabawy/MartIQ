@@ -50,9 +50,31 @@ def patch(path):
     return s
 
 
+PROGUARD = """# MartIQ: قواعد R8 — إبقاء Flutter والبلجنز اللي بتشتغل بالـreflection
+-keep class io.flutter.** { *; }
+-keep class io.flutter.plugins.** { *; }
+-keep class dev.steenbakker.mobile_scanner.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.** { *; }
+-keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
+-dontwarn io.flutter.embedding.**
+-dontwarn com.google.mlkit.**
+"""
+
+
+def ensure_proguard(gradle_path):
+    """R8 بيرفض البناء لو ملف القواعد مش موجود، و`flutter create` مابيعملوش."""
+    target = os.path.join(os.path.dirname(gradle_path), "proguard-rules.pro")
+    if not os.path.exists(target):
+        io.open(target, "w", encoding="utf-8").write(PROGUARD)
+        print("--- wrote", target)
+    return target
+
+
 def main():
     for path in CANDIDATES:
         if os.path.exists(path):
+            ensure_proguard(path)
             out = patch(path)
             sys.stdout.write(out)
             print("\n--- patched:", path)
