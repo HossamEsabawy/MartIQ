@@ -8034,6 +8034,20 @@ class _CalcWindowState extends State<CalcWindow> {
   static const double w = 336;
   static const double h = 548;
 
+  @override void initState() {
+    super.initState();
+    // ألوان الحاسبة من الثيم الحالي: لازم تعيد البناء لما الثيم يتغيّر أو يتحمّل
+    // (كانت بتفضل على لون الثيم القديم لحد أول ضغطة زر)
+    activePalette.addListener(_onPaletteChanged);
+  }
+
+  void _onPaletteChanged() { if (mounted) setState(() {}); }
+
+  @override void dispose() {
+    activePalette.removeListener(_onPaletteChanged);
+    super.dispose();
+  }
+
   @override Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final maxX = (size.width - w - 8).clamp(0.0, double.infinity);
