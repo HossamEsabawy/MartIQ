@@ -416,9 +416,6 @@ double? saleProfitOf(Map<String, Object?> s, Map<String, double> avgByCode) {
   return numOf(s['qty']) * (numOf(price) - avg);
 }
 
-/// مفتاح رسائل التطبيق كلها: أي رسالة جديدة تستبدل اللي قبلها، وأي خروج يمسح كل الرسائل.
-final GlobalKey<ScaffoldMessengerState> rootMessengerKey = GlobalKey<ScaffoldMessengerState>();
-
 const supabaseUrl = 'https://ivjhfwuczxpcehmlxjle.supabase.co';
 /// جلسة Supabase بتتخزن في تخزين مشفر (Keystore) مش في SharedPreferences العادي.
 class SecureSessionStorage extends LocalStorage {
@@ -1866,7 +1863,8 @@ final GlobalKey<ScaffoldMessengerState> appMessengerKey = GlobalKey<ScaffoldMess
 void showAppNotice(String text) {
   final s = appMessengerKey.currentState;
   if (s == null) return;
-  s.hideCurrentSnackBar();
+  // رسالة واحدة بس: الجديدة تستبدل القديمة، ومفيش طابور رسائل
+  s.clearSnackBars();
   s.showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(text)));
 }
 
@@ -2151,7 +2149,6 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
       if (snap.connectionState != ConnectionState.done) {
         final dark = activePalette.value == darkPalette;
         return MaterialApp(
-          scaffoldMessengerKey: rootMessengerKey,
           debugShowCheckedModeBanner: false,
           theme: martiqTheme(Brightness.light),
           darkTheme: martiqTheme(Brightness.dark),
@@ -2162,7 +2159,6 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
       if (snap.hasError) {
         final darkErr = activePalette.value == darkPalette;
         return MaterialApp(
-          scaffoldMessengerKey: rootMessengerKey,
           debugShowCheckedModeBanner: false,
           theme: martiqTheme(Brightness.light),
           darkTheme: martiqTheme(Brightness.dark),
@@ -2289,7 +2285,7 @@ class _UnsyncedPageState extends State<UnsyncedPage> {
     SyncService.syncNow();
     await _load();
     if (mounted) {
-      final m = rootMessengerKey.currentState ?? ScaffoldMessenger.of(context);
+      final m = appMessengerKey.currentState ?? ScaffoldMessenger.of(context);
       m.clearSnackBars();
       m.showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text('أُعيدت ${all.length} عملية إلى الطابور وستتم المحاولة مع المزامنة')));
     }
@@ -5209,7 +5205,7 @@ class AccountStore {
   Future<void> signOut() async {
     if (_signingOut) return;
     // مفيش أي رسالة تفضل معلقة على شاشة الدخول بعد الخروج
-    try { rootMessengerKey.currentState?.clearSnackBars(); } catch (_) {}
+    try { appMessengerKey.currentState?.clearSnackBars(); } catch (_) {}
     _signingOut = true;
     try {
       await _signOutNow();
@@ -8192,7 +8188,6 @@ class _MartIQAppState extends State<MartIQApp> with WidgetsBindingObserver {
     final isDark = mode == ThemeMode.dark || (mode == ThemeMode.system && platformDark);
     activePalette.value = isDark ? darkPalette : lightPalette;
     return MaterialApp(
-      scaffoldMessengerKey: rootMessengerKey,
       debugShowCheckedModeBanner: false, title: 'MartIQ',
       scaffoldMessengerKey: appMessengerKey,
       theme: martiqTheme(Brightness.light),
@@ -8264,14 +8259,14 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     _retryTimer?.cancel();
     _retryTimer = null;
     // مفيش رسالة تطلع بعد ما الشاشة تتقفل
-    try { rootMessengerKey.currentState?.clearSnackBars(); } catch (_) {}
+    try { appMessengerKey.currentState?.clearSnackBars(); } catch (_) {}
     super.dispose();
   }
 
   /// رسالة واحدة بس: أي رسالة قديمة تتشال قبل الجديدة، ومفيش طابور رسائل.
   void _toast(String text) {
     if (!mounted) return;
-    final m = rootMessengerKey.currentState ?? ScaffoldMessenger.of(context);
+    final m = appMessengerKey.currentState ?? ScaffoldMessenger.of(context);
     m.clearSnackBars();
     m.showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(text)));
   }
