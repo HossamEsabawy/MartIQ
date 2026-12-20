@@ -2292,8 +2292,17 @@ class _ActiveDevicesPageState extends State<ActiveDevicesPage> {
     ]),
   ));
 
+  /// صف واحد بس ياخد شارة «الجهاز الحالي» حتى لو فيه صفوف قديمة مكررة
+  bool _isCurrent(ActiveDevice d) {
+    if (d.deviceId != myDeviceId) return false;
+    for (final x in devices) {
+      if (x.deviceId == myDeviceId) return identical(x, d);
+    }
+    return false;
+  }
+
   Widget _card(ActiveDevice d) {
-    final mine = d.deviceId == myDeviceId;
+    final mine = _isCurrent(d);
     final faded = !d.active;
     return Opacity(
       opacity: faded ? 0.55 : 1,
@@ -2431,7 +2440,7 @@ Future<List<ActiveDevice>?> syncDevicesRegistry({bool push = true}) async {
         'device_name': 'جهاز $tag',
         'last_seen': DateTime.now().toUtc().toIso8601String(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }, onConflict: 'user_id,tag');
+      }, onConflict: 'user_id,device_id');
     }
     final rows = await Supabase.instance.client.from('device_tags').select('tag, device_id, device_name, last_seen').eq('user_id', uid);
     // تعارض: نفس الكود مسجل على جهاز تاني في نفس الحساب
@@ -10859,7 +10868,7 @@ class _DeviceTagPageState extends State<DeviceTagPage> {
           'tag': t,
           'device_id': me,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
-        }, onConflict: 'user_id,tag');
+        }, onConflict: 'user_id,device_id');
       } catch (e) {
         logIt('MartIQ device tag save: $e');
       }
@@ -11476,7 +11485,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         await Supabase.instance.client.from('device_tags').upsert({
           'user_id': uid, 'tag': t, 'device_id': me,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
-        }, onConflict: 'user_id,tag');
+        }, onConflict: 'user_id,device_id');
       } catch (e) { logIt('MartIQ device tag save: $e'); }
     }
     if (!mounted) return;
