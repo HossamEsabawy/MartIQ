@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'guide_content.dart';
 
 /// لوحة ألوان واحدة للتطبيق، نسخة فاتحة ونسخة داكنة.
 /// الوضع الداكن مبني على طبقات: قاعدة أغمق، وبطاقات أفتح منها درجة، وحقول ونوافذ أفتح درجة كمان.
@@ -346,7 +347,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.4';
+const appVersion = '3.3.5';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -9332,12 +9333,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   }
 
   /// كارت في البار الجانبي: نفس لغة صفحة «حول التطبيق» — أيقونة على اليمين والنص محاذي لليمين.
-  Widget _sideCard(IconData icon, String title, VoidCallback? onTap, {String? subtitle, Color? tint, Widget? trailing}) {
+  Widget _sideCard(IconData icon, String title, VoidCallback? onTap, {String? subtitle, Color? tint, Widget? trailing, bool highlight = false}) {
     final col = tint ?? navy;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: card,
+        color: highlight ? softFill : card,
         borderRadius: BorderRadius.circular(15),
         child: InkWell(
           borderRadius: BorderRadius.circular(15),
@@ -9345,9 +9346,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           child: Container(
             constraints: const BoxConstraints(minHeight: 52),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), border: Border.all(color: line)),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), border: Border.all(color: highlight ? brandFill : line)),
             child: Row(children: [
-              Icon(icon, size: 20, color: col),
+              Container(
+                width: 30, height: 30,
+                decoration: BoxDecoration(color: highlight ? brandFill : softFill, borderRadius: BorderRadius.circular(9)),
+                child: Icon(icon, size: 18, color: highlight ? onBrand : col),
+              ),
               const SizedBox(width: 10),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
                 Text(title, textAlign: TextAlign.right, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: col)),
@@ -9393,7 +9398,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         ])),
         const SizedBox(height: 10),
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
-          _sideCard(Icons.description_outlined, 'تقرير', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportsPage())); }, subtitle: 'ملخص المحل بالعربي'),
+          _sideCard(Icons.menu_book_outlined, 'دليل الاستخدام', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const UsageGuidePage())); }, subtitle: 'شرح كل شاشة وميزة خطوة بخطوة', highlight: true),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
           _darkModeCard(),
           _sideCard(Icons.chat_bubble_outline, 'تواصل معنا', () { Navigator.pop(context); _contactWhatsapp(); }, subtitle: 'تواصل معنا على واتساب', tint: const Color(0xFF25D366)),
@@ -10601,6 +10606,12 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.3.5': [
+    'إضافة صفحة «دليل الاستخدام» تشرح كل شاشة خطوة بخطوة، مع بحث داخلي.',
+    'وضع «دليل الاستخدام» في أعلى القائمة الجانبية.',
+    'إزالة كارت «تقرير المحل» من القائمة الجانبية.',
+    'تحسين صياغة رسائل الخادم بالعربية الفصحى.',
+  ],
   '3.1.20': [
     'تصغير حجم التطبيق بنحو ١٠ ميجابايت مع الحفاظ على مسح الباركود دون إنترنت.',
   ],
@@ -14443,6 +14454,118 @@ class _BarsTrendPainter extends CustomPainter {
   }
 
   @override bool shouldRepaint(covariant _BarsTrendPainter old) => old.values != values || old.average != average;
+}
+
+/// «دليل الاستخدام»: صفحة واحدة، خانة بحث فوق، وكل قسم كارت بيتفتح ويتقفل.
+/// النص كله جاي من guide_content.dart، مفيش أي نص مكتوب هنا.
+class UsageGuidePage extends StatefulWidget {
+  const UsageGuidePage({super.key});
+  @override State<UsageGuidePage> createState() => _UsageGuidePageState();
+}
+
+class _UsageGuidePageState extends State<UsageGuidePage> {
+  final TextEditingController _query = TextEditingController();
+  final Set<int> _openSections = <int>{0};
+
+  static const List<String> _arDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  static String _arNum(int n) => n.toString().split('').map((d) => _arDigits[int.parse(d)]).join();
+
+  @override void dispose() { _query.dispose(); super.dispose(); }
+
+  bool get _searching => _query.text.trim().isNotEmpty;
+
+  List<int> get _visible {
+    final q = _normalizeSearchText(_query.text);
+    if (q.isEmpty) return [for (var i = 0; i < guideSections.length; i++) i];
+    final out = <int>[];
+    for (var i = 0; i < guideSections.length; i++) {
+      final s = guideSections[i];
+      final hay = _normalizeSearchText('${s.title} ${s.subtitle} ${s.steps.join(' ')}');
+      if (hay.contains(q)) out.add(i);
+    }
+    return out;
+  }
+
+  @override Widget build(BuildContext context) {
+    final visible = _visible;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(centerTitle: true, title: const Text('دليل الاستخدام', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+        body: ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 24), children: [
+          Container(
+            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(14), border: Border.all(color: line)),
+            child: TextField(
+              controller: _query,
+              onChanged: (_) => setState(() {}),
+              style: TextStyle(fontSize: 13.5, color: navy),
+              decoration: InputDecoration(
+                hintText: 'ابحث في الدليل...',
+                hintStyle: TextStyle(fontSize: 13, color: muted),
+                filled: true,
+                fillColor: card,
+                isDense: true,
+                suffixIcon: _query.text.isEmpty
+                  ? Icon(Icons.search, size: 19, color: muted)
+                  : IconButton(tooltip: 'مسح', icon: Icon(Icons.close, size: 18, color: muted), onPressed: () => setState(_query.clear)),
+                suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: brandFill, width: 1.2)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (visible.isEmpty)
+            Padding(padding: const EdgeInsets.only(top: 26), child: Text('لا توجد نتائج مطابقة.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: muted)))
+          else
+            for (final i in visible) _sectionCard(i),
+        ]),
+      ),
+    );
+  }
+
+  Widget _sectionCard(int i) {
+    final s = guideSections[i];
+    final open = _searching || _openSections.contains(i);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: open ? softFill : card,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() => _openSections.contains(i) ? _openSections.remove(i) : _openSections.add(i)),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: open ? brandFill : line)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                  Text(s.title, textAlign: TextAlign.right, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: navy)),
+                  const SizedBox(height: 3),
+                  Text(s.subtitle, textAlign: TextAlign.right, style: TextStyle(fontSize: 11.5, color: muted)),
+                ])),
+                const SizedBox(width: 8),
+                Padding(padding: const EdgeInsets.only(top: 2), child: Icon(open ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded, size: 20, color: muted)),
+              ]),
+              if (open) ...[
+                const SizedBox(height: 10),
+                Divider(height: 1, color: line),
+                const SizedBox(height: 10),
+                for (var k = 0; k < s.steps.length; k++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('${_arNum(k + 1)}. ${s.steps[k]}', textAlign: TextAlign.right, style: TextStyle(fontSize: 12.5, height: 1.7, color: navy)),
+                  ),
+              ],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class ReportsPage extends StatelessWidget {
