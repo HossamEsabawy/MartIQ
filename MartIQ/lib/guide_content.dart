@@ -85,6 +85,13 @@ const List<GuideSection> guideSections = <GuideSection>[
     ],
   ),
   GuideSection(
+    title: 'طرق الحساب',
+    subtitle: 'حدود الفترات والمعادلات',
+    steps: [
+      'يُستكمل نص هذا القسم.',
+    ],
+  ),
+  GuideSection(
     title: 'المزامنة',
     subtitle: 'عمليات لم تتزامن',
     steps: [
