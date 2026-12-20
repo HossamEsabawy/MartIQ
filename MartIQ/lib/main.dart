@@ -9387,8 +9387,9 @@ class _ManagementPageState extends State<ManagementPage> {
   final _retPurchaseKey = GlobalKey(), _retSaleKey = GlobalKey();
   int retPurchaseShown = kPageFirst, retSaleShown = kPageFirst;
   final retCode = TextEditingController(), retQty = TextEditingController(), retReason = TextEditingController(), retDate = TextEditingController();
+  /// اسم المورد في مرتجع المشتريات: خانة نص حر (مفيش قايمة ولا اقتراحات).
+  final retSupplierName = TextEditingController();
   /// المورد اللي بيتخصم من رصيده وقت مرتجع المشتريات (اختياري).
-  int? retSupplierId;
   final sretCode = TextEditingController(), sretQty = TextEditingController(), sretPrice = TextEditingController(), sretReason = TextEditingController(), sretDate = TextEditingController();
   bool loading = true;
 
@@ -9410,7 +9411,7 @@ class _ManagementPageState extends State<ManagementPage> {
     expenseName.dispose(); expenseAmount.dispose(); expenseDate.dispose();
     customerName.dispose(); customerAmount.dispose(); customerDate.dispose();
     supplierName.dispose(); supplierAmount.dispose(); supplierDate.dispose();
-    retCode.dispose(); retQty.dispose(); retReason.dispose(); retDate.dispose();
+    retCode.dispose(); retQty.dispose(); retReason.dispose(); retDate.dispose(); retSupplierName.dispose();
     sretCode.dispose(); sretQty.dispose(); sretPrice.dispose(); sretReason.dispose(); sretDate.dispose();
     super.dispose();
   }
@@ -9933,10 +9934,18 @@ class _ManagementPageState extends State<ManagementPage> {
         if (dayOnly.isAfter(todayOnly)) throw Exception('لا يمكن أن يكون تاريخ المرتجع في المستقبل');
       }
       final at = typed.isEmpty ? null : DateTime.tryParse(typed)?.toIso8601String();
+      // المورد بالاسم: لو الاسم مطابق لمورد مسجل، رصيده بيتخصم زي الأول؛ غير كده المرتجع بيسجل بالاسم بس
+      int? supplierId;
+      final typedSupplier = retSupplierName.text.trim();
+      if (purchase && typedSupplier.isNotEmpty) {
+        final hit = suppliers.where((sp) => nameKey('${sp['name']}') == nameKey(typedSupplier)).toList();
+        if (hit.isNotEmpty) supplierId = hit.first['id'] as int;
+      }
       final r = purchase
-          ? await ShopDb.instance.purchaseReturn(code: code.text, qty: q, reason: reason.text, at: at, supplierId: retSupplierId)
+          ? await ShopDb.instance.purchaseReturn(code: code.text, qty: q, reason: reason.text, at: at, supplierId: supplierId)
           : await ShopDb.instance.saleReturn(code: code.text, qty: q, unitPrice: sretPrice.text.trim().isEmpty ? null : double.tryParse(sretPrice.text.trim()), reason: reason.text, at: at);
       code.clear(); qty.clear(); reason.clear(); date.clear();
+      retSupplierName.clear();
       if (!purchase) sretPrice.clear();
       _msg('${purchase ? 'تم تسجيل المردود' : 'تم تسجيل المردود'}: ${r['name']} — ${money.format(numOf(r['amount']))} $curSym');
       await _load();
@@ -10004,17 +10013,7 @@ class _ManagementPageState extends State<ManagementPage> {
           Expanded(child: _cardField(purchase ? retQty : sretQty, 'الكمية', number: true)),
           const SizedBox(width: 10),
           Expanded(child: purchase
-            ? DropdownButtonFormField<int?>(
-                initialValue: retSupplierId,
-                isDense: true,
-                isExpanded: true,
-                decoration: InputDecoration(hintText: 'المورد (اختياري)', hintStyle: TextStyle(fontSize: 13, color: muted), isDense: true, filled: true, fillColor: fieldBg, contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
-                items: [
-                  const DropdownMenuItem<int?>(value: null, child: Text('بدون مورد', style: TextStyle(fontSize: 12.5))),
-                  for (final sp in suppliers) DropdownMenuItem<int?>(value: sp['id'] as int, child: Text('${sp['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5))),
-                ],
-                onChanged: (v) => setState(() => retSupplierId = v),
-              )
+            ? _cardField(retSupplierName, 'اسم المورد')
             : _cardField(sretPrice, 'سعر البيع', number: true)),
         ]),
         const SizedBox(height: 10),
