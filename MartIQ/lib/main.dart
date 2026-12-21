@@ -18,7 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'guide_content.dart';
 
 /// لوحة ألوان واحدة للتطبيق، نسخة فاتحة ونسخة داكنة.
@@ -8250,7 +8250,7 @@ class _MartIQAppState extends State<MartIQApp> with WidgetsBindingObserver {
     return MaterialApp(
       debugShowCheckedModeBanner: false, title: 'MartIQ',
       scaffoldMessengerKey: appMessengerKey,
-      localizationsDelegates: const [AppFlowyEditorLocalizations.delegate],
+      localizationsDelegates: const [af.AppFlowyEditorLocalizations.delegate],
       theme: martiqTheme(Brightness.light),
       darkTheme: martiqTheme(Brightness.dark),
       themeMode: mode,
@@ -15515,9 +15515,9 @@ class NoteEditorPage extends StatefulWidget {
 
 class _NoteEditorPageState extends State<NoteEditorPage> {
   late final TextEditingController _titleCtl;
-  late final EditorState _editor;
+  late final af.EditorState _editor;
   Timer? _tick;
-  Selection? _lastSelection;
+  af.Selection? _lastSelection;
   String _savedTitle = '';
   String _savedContent = '';
   bool _deleting = false;
@@ -15532,16 +15532,16 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     _tick = Timer.periodic(const Duration(milliseconds: 1500), (_) => _save());
   }
 
-  EditorState _buildState(String raw) {
+  af.EditorState _buildState(String raw) {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map && decoded['document'] is Map) {
-        return EditorState(document: Document.fromJson(Map<String, dynamic>.from(decoded)));
+        return af.EditorState(document: af.Document.fromJson(Map<String, dynamic>.from(decoded)));
       }
     } catch (e) {
       logIt('MartIQ note open: $e');
     }
-    return EditorState.blank(withInitialText: true);
+    return af.EditorState.blank(withInitialText: true);
   }
 
   void _rememberSelection() {
@@ -15572,7 +15572,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     }
   }
 
-  Selection? get _selection => _editor.selection ?? _lastSelection;
+  af.Selection? get _selection => _editor.selection ?? _lastSelection;
 
   void _toggleAttr(String key) {
     final sel = _selection;
@@ -15586,11 +15586,11 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     if (sel == null) return;
     _editor.formatNode(sel, (node) {
       if (node.type == type) {
-        return node.copyWith(type: ParagraphBlockKeys.type, attributes: {ParagraphBlockKeys.delta: (node.delta ?? Delta()).toJson()});
+        return node.copyWith(type: af.ParagraphBlockKeys.type, attributes: {af.ParagraphBlockKeys.delta: (node.delta ?? af.Delta()).toJson()});
       }
       return node.copyWith(type: type, attributes: {
-        if (level != null) HeadingBlockKeys.level: level,
-        ParagraphBlockKeys.delta: (node.delta ?? Delta()).toJson(),
+        if (level != null) af.HeadingBlockKeys.level: level,
+        af.ParagraphBlockKeys.delta: (node.delta ?? af.Delta()).toJson(),
       });
     });
     setState(() {});
@@ -15601,17 +15601,17 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     if (sel == null) return;
     const rows = 2;
     const cols = 2;
-    final cells = <Node>[];
+    final cells = <af.Node>[];
     for (var r = 0; r < rows; r++) {
       for (var c = 0; c < cols; c++) {
-        cells.add(Node(
+        cells.add(af.Node(
           type: 'table/cell',
           attributes: {'rowPosition': r, 'colPosition': c},
-          children: [paragraphNode(text: '')],
+          children: [af.paragraphNode(text: '')],
         ));
       }
     }
-    final table = Node(
+    final table = af.Node(
       type: 'table',
       attributes: {
         'rowsLen': rows,
@@ -15622,13 +15622,13 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       },
       children: cells,
     );
-    final path = <int>[sel.endPath.first + 1];
+    final path = <int>[sel.end.path.first + 1];
     final txn = _editor.transaction..insertNode(path, table);
     await _editor.apply(txn);
     setState(() {});
   }
 
-  Path? _tablePathFor(Path endPath) {
+  af.Path? _tablePathFor(af.Path endPath) {
     for (var i = endPath.length; i >= 1; i--) {
       final p = endPath.sublist(0, i);
       final n = _editor.getNodeAtPath(p);
@@ -15643,9 +15643,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   }
 
   /// إضافة/حذف صف أو عمود في الجدول اللي المؤشر جواه.
-  void _tableAction(bool add, TableDirection dir) {
+  void _tableAction(bool add, af.TableDirection dir) {
     final sel = _selection;
-    final tp = sel == null ? null : _tablePathFor(sel.endPath);
+    final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
       _toast('حط المؤشر جوه الجدول الأول');
       return;
@@ -15654,25 +15654,25 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     if (tableNode == null) return;
     var rowPos = 0;
     var colPos = 0;
-    if (sel.endPath.length > tp.length) {
-      final cell = _editor.getNodeAtPath(sel.endPath.sublist(0, tp.length + 1));
+    if (sel.end.path.length > tp.length) {
+      final cell = _editor.getNodeAtPath(sel.end.path.sublist(0, tp.length + 1));
       rowPos = (cell?.attributes['rowPosition'] as int?) ?? 0;
       colPos = (cell?.attributes['colPosition'] as int?) ?? 0;
     }
     if (add) {
-      TableActions.add(tableNode, (dir == TableDirection.row ? rowPos : colPos) + 1, _editor, dir);
+      af.TableActions.add(tableNode, (dir == af.TableDirection.row ? rowPos : colPos) + 1, _editor, dir);
     } else {
       final rowsLen = (tableNode.attributes['rowsLen'] as int?) ?? 1;
       final colsLen = (tableNode.attributes['colsLen'] as int?) ?? 1;
-      if (dir == TableDirection.row && rowsLen <= 1) {
+      if (dir == af.TableDirection.row && rowsLen <= 1) {
         _toast('الجدول لازم يبقى فيه صف واحد على الأقل');
         return;
       }
-      if (dir == TableDirection.col && colsLen <= 1) {
+      if (dir == af.TableDirection.col && colsLen <= 1) {
         _toast('الجدول لازم يبقى فيه عمود واحد على الأقل');
         return;
       }
-      TableActions.delete(tableNode, dir == TableDirection.row ? rowPos : colPos, _editor, dir);
+      af.TableActions.delete(tableNode, dir == af.TableDirection.row ? rowPos : colPos, _editor, dir);
     }
     setState(() {});
   }
@@ -15680,7 +15680,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   /// محاذاة الجدول: يمين (الافتراضي) أو وسط أو شمال.
   void _alignTable(String align) {
     final sel = _selection;
-    final tp = sel == null ? null : _tablePathFor(sel.endPath);
+    final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
       _toast('حط المؤشر جوه الجدول الأول');
       return;
@@ -15779,14 +15779,14 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               _toolButton(Icons.format_italic, '', () => _toggleAttr('italic')),
               _toolButton(Icons.format_underline, '', () => _toggleAttr('underline')),
               _toolButton(Icons.format_strikethrough, '', () => _toggleAttr('strikethrough')),
-              _toolButton(Icons.title, 'عنوان', () => _setBlock(HeadingBlockKeys.type, level: 1)),
-              _toolButton(Icons.format_list_bulleted, '', () => _setBlock(BulletedListBlockKeys.type)),
-              _toolButton(Icons.format_list_numbered, '', () => _setBlock(NumberedListBlockKeys.type)),
+              _toolButton(Icons.title, 'عنوان', () => _setBlock(af.HeadingBlockKeys.type, level: 1)),
+              _toolButton(Icons.format_list_bulleted, '', () => _setBlock(af.BulletedListBlockKeys.type)),
+              _toolButton(Icons.format_list_numbered, '', () => _setBlock(af.NumberedListBlockKeys.type)),
               _toolButton(Icons.table_chart_outlined, 'جدول', _insertTable),
-              _toolButton(Icons.playlist_add, 'صف +', () => _tableAction(true, TableDirection.row)),
-              _toolButton(Icons.playlist_remove, 'صف −', () => _tableAction(false, TableDirection.row)),
-              _toolButton(Icons.view_column_outlined, 'عمود +', () => _tableAction(true, TableDirection.col)),
-              _toolButton(Icons.view_week_outlined, 'عمود −', () => _tableAction(false, TableDirection.col)),
+              _toolButton(Icons.playlist_add, 'صف +', () => _tableAction(true, af.TableDirection.row)),
+              _toolButton(Icons.playlist_remove, 'صف −', () => _tableAction(false, af.TableDirection.row)),
+              _toolButton(Icons.view_column_outlined, 'عمود +', () => _tableAction(true, af.TableDirection.col)),
+              _toolButton(Icons.view_week_outlined, 'عمود −', () => _tableAction(false, af.TableDirection.col)),
               _toolButton(Icons.format_align_right, 'يمين', () => _alignTable('right')),
               _toolButton(Icons.format_align_center, 'وسط', () => _alignTable('center')),
               _toolButton(Icons.format_align_left, 'شمال', () => _alignTable('left')),
@@ -15796,17 +15796,17 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             margin: const EdgeInsets.fromLTRB(14, 8, 14, 12),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(15), border: Border.all(color: line)),
-            child: AppFlowyEditor(
+            child: af.AppFlowyEditor(
               editorState: _editor,
-              editorStyle: EditorStyle.desktop(
-                defaultTextDirection: TextDirection.rtl,
+              editorStyle: af.EditorStyle.desktop(
+                defaultTextDirection: 'rtl',
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                textStyleConfiguration: TextStyleConfiguration(
+                textStyleConfiguration: af.TextStyleConfiguration(
                   text: TextStyle(fontSize: 14, height: 1.8, color: navy),
                 ),
               ),
               disableAutoScroll: true,
-              blockWrapper: (context, {required Node node, required Widget child}) {
+              blockWrapper: (context, {required af.Node node, required Widget child}) {
                 if (node.type != 'table') return child;
                 final a = '${node.attributes['align'] ?? 'right'}';
                 final align = a == 'center' ? Alignment.center : (a == 'left' ? Alignment.centerLeft : Alignment.centerRight);
