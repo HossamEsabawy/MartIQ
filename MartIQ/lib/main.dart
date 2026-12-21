@@ -778,11 +778,29 @@ class PinLock {
     fails = f;
     blockUntilMs = (b.isEmpty) ? 0 : (int.tryParse(b) ?? 0);
     everSet = ever || v.isNotEmpty;
-    needsServerConfirm = everSet && verifier.isEmpty;
-    hasPin = verifier.isNotEmpty || everSet;
+    // العلامة موجودة والنسخة مش موجودة (التخزين المشفر ضاع): نتعامل معاها كأن مفيش قفل
+    // بدل ما نقفل التطبيق على المستخدم، والعلامة تتمسح عشان ما تتكررش.
+    if (everSet && verifier.isEmpty) {
+      logIt('MartIQ lock: marker without verifier, clearing it');
+      everSet = false;
+      await _clearPinMarker();
+    }
+    needsServerConfirm = false;
+    hasPin = verifier.isNotEmpty;
     ready = true;
     unlocked = !hasPin;
     if (v.isNotEmpty) await _writeSecure();
+  }
+
+  /// بتمسح علامة «فيه رمز قفل» من المشفر ومن التفضيلات — بعد ما تبقى مفيش نسخة تحقق.
+  Future<void> _clearPinMarker() async {
+    try { await lockStore.delete(accountScopedKey('pin_ever_set')); } catch (e) { logIt('MartIQ lock marker secure: $e'); }
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.remove(accountScopedKey('pin_was_set'));
+    } catch (e) {
+      logIt('MartIQ lock marker prefs: $e');
+    }
   }
 
   Future<bool> _writeSecure() async {
@@ -820,8 +838,12 @@ class PinLock {
 
   Future<void> _saveLocal() async {
     await _writeSecure();
-    needsServerConfirm = everSet && verifier.isEmpty;
-    hasPin = verifier.isNotEmpty || everSet;
+    if (everSet && verifier.isEmpty) {
+      everSet = false;
+      await _clearPinMarker();
+    }
+    needsServerConfirm = false;
+    hasPin = verifier.isNotEmpty;
   }
 
   /// مسح كل مفاتيح القفل من المخزن المشفر (إيقاف القفل أو مسحه من السيرفر).
