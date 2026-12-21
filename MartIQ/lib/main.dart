@@ -452,9 +452,11 @@ class InviteDecision {
   final DateTime? expiresAt;
   final DateTime? serverNow;
   final String code;
+  /// الوصول الحالي بالتجربة المجانية (مش كود مدفوع)
+  final bool trial;
   /// رد ناقص أو «سليم» من غير تاريخ انتهاء
   final bool incomplete;
-  const InviteDecision({required this.blocked, required this.reason, this.expiresAt, this.serverNow, this.code = '', this.incomplete = false});
+  const InviteDecision({required this.blocked, required this.reason, this.expiresAt, this.serverNow, this.code = '', this.trial = false, this.incomplete = false});
 }
 
 InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
@@ -463,9 +465,11 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
   DateTime? until;
   DateTime? serverNow;
   var code = fallbackCode;
+  var trial = false;
   if (res is Map) {
     final v = res['valid'];
     if (v is bool) valid = v;
+    trial = res['trial'] == true;
     reason = '${res['reason'] ?? ''}'.trim();
     until = DateTime.tryParse('${res['expires_at'] ?? ''}');
     serverNow = DateTime.tryParse('${res['server_now'] ?? ''}');
@@ -478,7 +482,7 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
   }
   // مفيش «سليم» افتراضي ومفيش تاريخ مخترع: أي رد مش مفهوم = مقفول
   if (valid == null || (valid == true && until == null)) {
-    return InviteDecision(blocked: true, reason: 'unknown', code: code, incomplete: true);
+    return InviteDecision(blocked: true, reason: 'unknown', code: code, trial: trial, incomplete: true);
   }
   final expired = inviteExpiredAt(until, serverNow ?? DateTime.now());
   return InviteDecision(
@@ -487,6 +491,7 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
     expiresAt: until,
     serverNow: serverNow,
     code: code,
+    trial: trial,
   );
 }
 
@@ -4333,6 +4338,8 @@ class AccountStore {
   /// لحظة التفعيل — أي بيعة/حركة أقدم منها مش بتتحسب على السيرفر.
   String stockEpoch = '';
   bool inviteBlocked = false;
+  /// الوصول الحالي بالتجربة المجانية (٥ أيام من إنشاء الحساب)
+  bool inviteTrial = false;
   /// رسالة تظهر في شاشة الدخول لما الجلسة تتقفل من جهاز تاني
   String sessionRevokedNotice = '';
   String inviteReason = '';
@@ -4391,6 +4398,7 @@ class AccountStore {
     if (!signedIn) {
       inviteBlocked = false;
       inviteReason = '';
+      inviteTrial = false;
       inviteChecked = true;
       _inviteTimer?.cancel();
       return;
@@ -4408,6 +4416,7 @@ class AccountStore {
       if (srvAt != null) inviteServerAt = DateTime.tryParse(srvAt) ?? inviteServerAt;
       final until = prefs.getString(accountScopedKey('invite_valid_until'));
       if (until != null) inviteValidUntil = DateTime.tryParse(until) ?? inviteValidUntil;
+      inviteTrial = prefs.getBool(accountScopedKey('invite_trial')) ?? inviteTrial;
       // ترحيل الموديل القديم (عداد وقت الاستخدام): الانتهاء = التفعيل + ٣٠ يوم، ومش أبعد من كده
       if (inviteExpiresAt == null && inviteBase != null) {
         inviteExpiresAt = inviteBase!.add(const Duration(days: inviteWindowDays));
@@ -4459,6 +4468,7 @@ class AccountStore {
       if (until == null) { await prefs.remove(accountScopedKey('invite_valid_until')); }
       else { await prefs.setString(accountScopedKey('invite_valid_until'), until.toIso8601String()); }
       await prefs.setBool(accountScopedKey('invite_blocked'), inviteBlocked);
+      await prefs.setBool(accountScopedKey('invite_trial'), inviteTrial);
       await prefs.setString(accountScopedKey('invite_reason'), inviteReason);
     } catch (e) {
       logIt('MartIQ invite persist: $e');
@@ -4858,6 +4868,7 @@ class AccountStore {
       if (!d.blocked && d.expiresAt != null) inviteBase = d.expiresAt!.subtract(const Duration(days: inviteWindowDays));
       inviteBlocked = d.blocked;
       inviteReason = d.reason;
+      inviteTrial = d.trial;
       if (d.code.isNotEmpty) inviteCode = d.code;
       inviteChecked = true;
       await _touchInviteTrusted();
@@ -5305,6 +5316,7 @@ class AccountStore {
     inviteChecked = false;
     inviteBlocked = false;
     inviteReason = '';
+    inviteTrial = false;
     inviteCode = '';
     inviteValidUntil = null;
     inviteBase = null;
@@ -5457,9 +5469,13 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text(
+          AccountStore.instance.inviteTrial
+              ? 'انتهت التجربة'
+              : (AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد'),
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason, trial: AccountStore.instance.inviteTrial)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
           const SizedBox(height: 4),
           Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
@@ -5654,7 +5670,7 @@ class AccountFormPage extends StatefulWidget {
 }
 
 class _AccountFormPageState extends State<AccountFormPage> {
-  final email = TextEditingController(), shop = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController(), code = TextEditingController(), invite = TextEditingController();
+  final email = TextEditingController(), shop = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController(), code = TextEditingController();
   bool busy = false, hide = true, otpStage = false;
   int resendLeft = 0;
   bool recoveryMode = false;
@@ -5678,42 +5694,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     if (AccountStore.instance.sessionNotice.isNotEmpty) info = AccountStore.instance.sessionNotice;
   }
 
-  @override void dispose() { _resendTimer?.cancel(); _inviteTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); invite.dispose(); super.dispose(); }
-
-  // كود التفعيل: بنتأكد منه وهو بيكتب، من غير ما نستنى الضغط على «إنشاء الحساب»
-  Timer? _inviteTimer;
-  String? inviteMsg;
-  bool inviteOk = false, inviteChecking = false, inviteChecked = false;
-  void _onInviteChanged(String v) {
-    _inviteTimer?.cancel();
-    final text = v.trim();
-    setState(() { inviteMsg = null; inviteOk = false; inviteChecking = false; });
-    if (text.isEmpty) return;
-    _inviteTimer = Timer(const Duration(milliseconds: 700), () async {
-      if (!mounted) return;
-      setState(() => inviteChecking = true);
-      final r = await AccountStore.instance.validateInvite(text);
-      if (!mounted) return;
-      setState(() {
-        inviteChecking = false;
-        inviteOk = r['valid'] == true;
-        inviteMsg = inviteOk ? 'الكود صالح' : ('${r['message_ar'] ?? ''}'.trim().isEmpty ? 'هذا الكود غير صالح' : inviteWordFix('${r['message_ar']}'));
-      });
-    });
-  }
-
-  /// طلب كود تفعيل على واتساب برسالة جاهزة.
-  Future<void> _requestCode() async {
-    const number = '201116559534';
-    final text = Uri.encodeComponent('أريد كود تفعيل MartIQ');
-    try {
-      if (await launchUrl(Uri.parse('https://wa.me/$number?text=$text'), mode: LaunchMode.externalApplication)) return;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لا يمكن فتح واتساب. تأكد من تثبيته على الهاتف')));
-    } catch (e) {
-      logIt('MartIQ request invite code: $e');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لا يمكن فتح واتساب. تأكد من تثبيته على الهاتف')));
-    }
-  }
+  @override void dispose() { _resendTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); super.dispose(); }
 
   Future<void> _submit() async {
     if (busy) return;
@@ -5729,15 +5710,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
         if (policy != null) throw Exception(policy);
         if (commonPasswords.contains(pw.toLowerCase())) throw Exception('كلمة المرور هذه شائعة للغاية، اختر واحدة أخرى');
         if (pw != confirm.text) throw Exception('تأكيد كلمة المرور غير مطابق');
-        final inviteCode = invite.text.trim();
-        if (inviteCode.isEmpty) throw Exception('اكتب كود التفعيل');
-        final check = await AccountStore.instance.validateInvite(inviteCode);
-        if (check['valid'] != true) {
-          final m = '${check['message_ar'] ?? ''}'.trim();
-          throw Exception(m.isEmpty ? 'هذا الكود غير صالح' : m);
-        }
-        inviteChecked = true;
-        await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw, inviteCode: inviteCode);
+        await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw);
         if (AccountStore.instance.pendingEmail) {
           final serverMsg = AccountStore.instance.pendingSignupMessage;
           setState(() { otpStage = true; info = serverMsg.isNotEmpty ? serverMsg : 'أرسلنا إليك كود من ٦ أرقام على ${email.text.trim()}'; });
@@ -5759,8 +5732,6 @@ class _AccountFormPageState extends State<AccountFormPage> {
       if (mounted) {
         setState(() {
           var m = friendlyError(e);
-          // كود التفعيل بيتخصم جوه التسجيل نفسه، فلو التسجيل فشل الكود لسه سليم
-          if (isSetup && inviteChecked) m = '$m\nلم يستخدم كود التفعيل، ويمكنك المحاولة مرة أخرى بالكود نفسه.';
           error = m;
           if (AccountStore.instance.pendingEmail) otpStage = true;
         });
@@ -5917,28 +5888,6 @@ class _AccountFormPageState extends State<AccountFormPage> {
         TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
         const SizedBox(height: 10),
         if (isSetup) ...[
-          TextField(
-            controller: invite,
-            textDirection: TextDirection.ltr,
-            textAlign: TextAlign.left,
-            scrollPadding: const EdgeInsets.only(bottom: 170), 
-            textCapitalization: TextCapitalization.characters,
-            onChanged: _onInviteChanged,
-            decoration: InputDecoration(
-              labelText: 'كود التفعيل',
-              prefixIcon: const Icon(Icons.confirmation_number_outlined),
-              suffixIcon: inviteChecking
-                  ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
-                  : (inviteOk ? const Icon(Icons.check_circle, color: Color(0xFF2E7D5B)) : null),
-            ),
-          ),
-          const SizedBox(height: 8),
-          const RequestCodeBar(),
-          if (inviteMsg != null) Padding(
-            padding: const EdgeInsets.only(top: 6, right: 4),
-            child: Text(inviteMsg!, style: TextStyle(fontSize: 11.5, height: 1.5, fontWeight: FontWeight.w600, color: inviteOk ? const Color(0xFF2E7D5B) : const Color(0xFFB3261E))),
-          ),
-          const SizedBox(height: 10),
           TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المحل', prefixIcon: Icon(Icons.storefront_outlined))),
           const SizedBox(height: 10),
         ],
@@ -7076,8 +7025,10 @@ String inviteWordFix(String text) => text.replaceAll('الدعوة', 'التفع
 
 /// أي سبب راجع من السيرفر في مسار التفعيل يتحول لعربي — ممنوع إنجليزي على الشاشة.
 /// سبب إيقاف التفعيل بكلام واضح على شاشة الإيقاف.
-String inviteBlockedMessage(String raw) {
+String inviteBlockedMessage(String raw, {bool trial = false}) {
   final r = raw.toLowerCase();
+  // التجربة المجانية خلصت: الوصول مقفول لحد ما ييجي كود تفعيل
+  if (trial) return 'انتهت تجربتك المجانية. اكتب كود التفعيل للمتابعة، وبياناتك على الجهاز كما هي ولن تتأثر.';
   // الوصول نفسه مقفول على السيرفر: الحساب محتاج كود ساري قبل أي شغل
   if (r.contains('access')) return 'حسابك يحتاج كود تفعيل ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
   // شاشة التفعيل الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
@@ -9629,6 +9580,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     );
   }
 
+  /// شريط التجربة المجانية: بيظهر طول ما الوصول بالتجربة، وبينزل بالعكس كل يوم.
+  Widget _trialBanner() {
+    final st = AccountStore.instance;
+    if (!st.inviteTrial || st.inviteBlocked) return const SizedBox.shrink();
+    final d = st.inviteDaysLeft;
+    if (d <= 0) return const SizedBox.shrink();
+    final label = d == 1
+        ? 'باقي يوم واحد في التجربة المجانية'
+        : d == 2
+            ? 'باقي يومان في التجربة المجانية'
+            : (d <= 10 ? 'باقي $d أيام في التجربة المجانية' : 'باقي $d يومًا في التجربة المجانية');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      color: softFill,
+      child: Row(children: [
+        const Icon(Icons.hourglass_bottom_rounded, color: muted, size: 17),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label, style: TextStyle(color: navy, fontSize: 12.5, fontWeight: FontWeight.w700))),
+      ]),
+    );
+  }
+
   @override Widget build(BuildContext context) => PopScope(
     // الرجوع: الحاسبة الأول، وبعدها أي تاب مش الرئيسية بيرجع للرئيسية،
     // ومن الرئيسية بيقفل التطبيق. الصفحات المفتوحة فوق بتتقفل لوحدها قبل كل ده.
@@ -9679,6 +9653,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     drawer: _sidebar(context),
     body: Stack(children: [ Column(children: [
       if (AccountStore.instance.isFrozen || AccountStore.instance.isDeleted) Container(width: double.infinity, padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10), color: dangerSoft, child: Row(children: [Icon(AccountStore.instance.isDeleted ? Icons.block : Icons.pause_circle_outline, color: danger, size: 18), SizedBox(width: 8), Expanded(child: Text(AccountStore.instance.isDeleted ? 'تم حذف هذا الحساب. لن تتمكن من إضافة أو تعديل أي شيء.' : 'تم إيقاف حسابك مؤقت. لن تتمكن من الإضافة أو التعديل حتى يعود الحساب.', style: TextStyle(color: navy, fontSize: 12.5, fontWeight: FontWeight.w700)))])),
+      _trialBanner(),
       // مساحة تحت كل الصفحات بارتفاع زرار الحاسبة، فالزرار يقف في شريط فاضي
       // وميغطيش أي كارت أو صف أو شيبس (المخزون عنده شريط بحث بيتحسب لوحده)
       // التابات بتتسحب بالصباع: الصفحة الحالية بتتحرك، واللي جنبها بتدخل معاها،
