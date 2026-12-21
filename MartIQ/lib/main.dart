@@ -5822,7 +5822,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
         if (pw != confirm.text) throw Exception('تأكيد كلمة المرور غير مطابق');
         // الإيميل = حساب واحد: مفيش حساب جديد على إيميل مسجل
         if (await emailTakenOnServer(email.text)) {
-          throw Exception('الإيميل ده مسجل بالفعل، سجّل الدخول أو استعيد كلمة السر');
+          throw Exception('يوجد حساب مرتبط بهذا البريد الإلكتروني، حاول تسجيل الدخول أو استعادة كلمة المرور');
         }
         await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw);
         if (AccountStore.instance.pendingEmail) {
@@ -6076,7 +6076,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
     try {
       // الإيميل = حساب واحد: الاستعادة للحسابات المسجلة بس
       if (!await emailTakenOnServer(mail)) {
-        throw Exception('الإيميل ده مش مسجل عندنا، اعمل حساب جديد');
+        throw Exception('لا يوجد حساب مرتبط بهذا البريد الإلكتروني، يمكنك إنشاء حساب جديد');
       }
       await AccountStore.instance.resetPassword(mail);
       if (!mounted) return;
