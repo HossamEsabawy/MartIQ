@@ -15519,6 +15519,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   Timer? _tick;
   af.Selection? _lastSelection;
   double _availableWidth = 0;
+  final FocusNode _editorFocus = FocusNode();
   String _savedTitle = '';
   String _savedContent = '';
   bool _deleting = false;
@@ -15576,17 +15577,31 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
 
   af.Selection? get _selection => _editor.selection ?? _lastSelection;
 
-  void _toggleAttr(String key) {
+  /// بعد أي تنسيق: المؤشر بيتحط بعد الكلمة المتنسّقة والتركيز يرجع للمحرر،
+  /// عشان الكتابة تكمّل عادي وما تتعلقش جوه النص.
+  void _afterFormat(af.Selection sel) {
+    _editor.selection = af.Selection.collapsed(sel.end);
+    _lastSelection = _editor.selection;
+    _editorFocus.requestFocus();
+  }
+
+  Future<void> _toggleAttr(String key) async {
     final sel = _selection;
     if (sel == null) return;
-    _editor.toggleAttribute(key, selection: sel);
+    await _editor.toggleAttribute(
+      key,
+      selection: sel,
+      selectionExtraInfo: {af.selectionExtraInfoDoNotAttachTextService: true},
+    );
+    if (!mounted) return;
+    _afterFormat(sel);
     setState(() {});
   }
 
-  void _setBlock(String type, {int? level}) {
+  Future<void> _setBlock(String type, {int? level}) async {
     final sel = _selection;
     if (sel == null) return;
-    _editor.formatNode(sel, (node) {
+    await _editor.formatNode(sel, (node) {
       if (node.type == type) {
         return node.copyWith(type: af.ParagraphBlockKeys.type, attributes: {af.ParagraphBlockKeys.delta: (node.delta ?? af.Delta()).toJson()});
       }
@@ -15594,7 +15609,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
         if (level != null) af.HeadingBlockKeys.level: level,
         af.ParagraphBlockKeys.delta: (node.delta ?? af.Delta()).toJson(),
       });
-    });
+    }, selectionExtraInfo: {af.selectionExtraInfoDoNotAttachTextService: true});
+    if (!mounted) return;
+    _afterFormat(sel);
     setState(() {});
   }
 
@@ -15658,6 +15675,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final path = <int>[sel.end.path.first + 1];
     final txn = _editor.transaction..insertNode(path, table);
     await _editor.apply(txn);
+    _editorFocus.requestFocus();
     setState(() {});
   }
 
@@ -15841,6 +15859,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     if (!_deleting) _save();
     _editor.selectionNotifier.removeListener(_rememberSelection);
     _titleCtl.dispose();
+    _editorFocus.dispose();
     _editor.dispose();
     super.dispose();
   }
@@ -15987,6 +16006,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 ),
               ),
               disableAutoScroll: true,
+              focusNode: _editorFocus,
               blockWrapper: (context, {required af.Node node, required Widget child}) {
                 if (node.type != 'table') return child;
                 final a = '${node.attributes['align'] ?? 'right'}';
