@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:appflowy_editor/appflowy_editor.dart';
 import 'guide_content.dart';
 
 /// لوحة ألوان واحدة للتطبيق، نسخة فاتحة ونسخة داكنة.
@@ -2187,7 +2188,7 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
   );
 }
 
-const List<String> kSyncTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers'];
+const List<String> kSyncTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'notes'];
 
 /// المفتاح اللي بنستخدمه لتحديث صف واحد في كل جدول.
 /// products مفتاحه code، والباقي id. (expenses ملهاش عمود code خالص)
@@ -2199,7 +2200,21 @@ const Map<String, String> kSyncKeyColumn = {
   'returns': 'id',
   'customers': 'id',
   'suppliers': 'id',
+  'notes': 'id',
 };
+
+/// محتوى الملاحظة بيتخزن نص JSON محليًا وبيتبعت للسيرفر كـ jsonb.
+Object _decodeNoteContent(Object? raw) {
+  if (raw is Map) return raw;
+  final s = '${raw ?? ''}'.trim();
+  if (s.isEmpty) return <String, dynamic>{};
+  try {
+    final v = jsonDecode(s);
+    return v is Map ? v : <String, dynamic>{};
+  } catch (_) {
+    return <String, dynamic>{};
+  }
+}
 
 const String kPartyTableSql = '''CREATE TABLE IF NOT EXISTS %T(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, due_date TEXT, note TEXT, paid INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''';
 
@@ -2216,8 +2231,14 @@ Future<void> createMartiqSchema(Database d) async {
   await d.execute('''CREATE TABLE IF NOT EXISTS returns(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, product_name TEXT NOT NULL, kind TEXT NOT NULL, qty REAL NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL, amount REAL NOT NULL, profit_delta REAL NOT NULL DEFAULT 0, reason TEXT, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
   await d.execute(kPartyTableSql.replaceAll('%T', 'customers'));
   await d.execute(kPartyTableSql.replaceAll('%T', 'suppliers'));
+  await ensureNotesTable(d);
   await d.execute('CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(created_at)');
   await d.execute('CREATE INDEX IF NOT EXISTS idx_sales_code ON sales(code)');
+}
+
+/// جدول الملاحظات: المحتوى الغني بيتخزن JSON نصي، والنص المجرد للبحث والعرض السريع.
+Future<void> ensureNotesTable(Database d) async {
+  await d.execute('''CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, note_key TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '{}', plain_text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
 }
 
 /// بتضيف أي عمود مزامنة ناقص، جدول جدول. آمنة تتكرر ومن غير ما تفقد أي صف.
@@ -2866,7 +2887,7 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 9,
+  Future<Database> _openDb(String path) => openDatabase(path, version: 10,
     onCreate: (d, v) => createMartiqSchema(d),
     onUpgrade: (d, old, current) async {
       if (old < 2) {
@@ -2875,6 +2896,7 @@ class ShopDb {
       await ensureSyncColumns(d);
       if (old < 8) await ensureBarcodeTable(d);
       if (old < 9) await ensureExpensesDueDate(d);
+      if (old < 10) await ensureNotesTable(d);
     });
 
   /// نفس صيغة accountScopedKey بس بالمفتاح اللي معانا مش من الجلسة.
@@ -3779,6 +3801,35 @@ class ShopDb {
       values['sync_id'] = sid;
       values['dirty'] = 0;
       await d.insert(table, values);
+    }
+  }
+
+  /// تطبيق ملاحظة جاية من السيرفر. المحتوى بيوصل Map وبيتخزن نص JSON محليًا.
+  Future<void> applyRemoteNote(Map<String, dynamic> r) async {
+    final sid = '${r['id']}';
+    final remoteUpdated = '${r['updated_at']}';
+    final rows = await db.query('notes', where: 'sync_id = ?', whereArgs: [sid], limit: 1);
+    final content = r['content'];
+    final values = <String, Object?>{
+      'note_key': '${r['note_key']}',
+      'title': '${r['title'] ?? ''}',
+      'content': content is String ? content : jsonEncode(content ?? const {}),
+      'plain_text': '${r['plain_text'] ?? ''}',
+      'remote_updated_at': remoteUpdated,
+      'deleted': (r['deleted'] == true) ? 1 : 0,
+    };
+    if (rows.isNotEmpty) {
+      final local = rows.first;
+      if ((local['dirty'] as int? ?? 0) == 1) return;
+      final seen = local['remote_updated_at'] as String?;
+      if (seen != null && seen.compareTo(remoteUpdated) >= 0) return;
+      values['dirty'] = 0;
+      await db.update('notes', values, where: 'sync_id = ?', whereArgs: [sid]);
+    } else {
+      values['sync_id'] = sid;
+      values['created_at'] = '${r['created_at'] ?? remoteUpdated}';
+      values['dirty'] = 0;
+      await db.insert('notes', values);
     }
   }
 
@@ -6501,6 +6552,8 @@ class SyncService {
           await db.applyRemoteRow(table, row, ['name', 'amount', 'due_date', 'note', 'paid', 'created_at']);
         } else if (table == 'returns') {
           await db.applyRemoteRow(table, row, ['code', 'product_name', 'kind', 'qty', 'unit_price', 'unit_cost', 'amount', 'profit_delta', 'reason', 'created_at', 'stock_applied']);
+        } else if (table == 'notes') {
+          await db.applyRemoteNote(row);
         }
         } catch (e) {
           logIt('MartIQ apply $table failed: $e');
@@ -6661,6 +6714,13 @@ class SyncService {
               'due_date': row['due_date'],
               'note': row['note'],
               'paid': (row['paid'] as int? ?? 0) == 1,
+            });
+          } else if (table == 'notes') {
+            payload.addAll({
+              'note_key': '${row['note_key']}',
+              'title': '${row['title']}',
+              'content': _decodeNoteContent(row['content']),
+              'plain_text': '${row['plain_text'] ?? ''}',
             });
           } else if (table == 'returns') {
             payload.addAll({
@@ -8190,6 +8250,7 @@ class _MartIQAppState extends State<MartIQApp> with WidgetsBindingObserver {
     return MaterialApp(
       debugShowCheckedModeBanner: false, title: 'MartIQ',
       scaffoldMessengerKey: appMessengerKey,
+      localizationsDelegates: const [AppFlowyEditorLocalizations.delegate],
       theme: martiqTheme(Brightness.light),
       darkTheme: martiqTheme(Brightness.dark),
       themeMode: mode,
@@ -9535,6 +9596,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
           _sideCard(Icons.menu_book_outlined, 'دليل الاستخدام', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const UsageGuidePage())); }, subtitle: 'شرح كل شاشة وميزة خطوة بخطوة', highlight: true),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
+          _sideCard(Icons.sticky_note_2_outlined, 'نظّم معاملاتك', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const NotesListPage())); }, subtitle: 'نظّم تعاملاتك وسجّل كل حاجة'),
           _darkModeCard(),
           _sideCard(Icons.chat_bubble_outline, 'تواصل معنا', () { Navigator.pop(context); _contactWhatsapp(); }, subtitle: 'تواصل معنا على واتساب', tint: const Color(0xFF25D366)),
           if (AccountStore.instance.adminVisible)
@@ -15194,3 +15256,452 @@ class _CalculatorPageState extends State<CalculatorPage> {
   }
 }
 
+// ======================= «نظّم معاملاتك» =======================
+/// مخزن الملاحظات: التعديل بيتحفظ محليًا فورًا، والمزامنة بترفعه مع باقي الجداول.
+class NotesStore {
+  NotesStore._();
+  static final instance = NotesStore._();
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  Future<List<Map<String, Object?>>> all() async {
+    try {
+      return await ShopDb.instance.db.query('notes', where: 'deleted = 0', orderBy: 'COALESCE(updated_at, created_at) DESC');
+    } catch (e) {
+      logIt('MartIQ notes list: $e');
+      return <Map<String, Object?>>[];
+    }
+  }
+
+  Future<Map<String, Object?>?> one(int id) async {
+    try {
+      final rows = await ShopDb.instance.db.query('notes', where: 'id = ?', whereArgs: [id], limit: 1);
+      return rows.isEmpty ? null : rows.first;
+    } catch (e) {
+      logIt('MartIQ notes get: $e');
+      return null;
+    }
+  }
+
+  Future<int> create() async {
+    final now = DateTime.now().toIso8601String();
+    final id = await ShopDb.instance.db.insert('notes', {
+      'note_key': newUuid(),
+      'title': '',
+      'content': '{}',
+      'plain_text': '',
+      'created_at': now,
+      'updated_at': now,
+      'sync_id': newUuid(),
+      'dirty': 1,
+      'deleted': 0,
+    });
+    revision.value++;
+    return id;
+  }
+
+  Future<void> save(int id, {required String title, required String content, required String plainText}) async {
+    final now = DateTime.now().toIso8601String();
+    await ShopDb.instance.db.update('notes', {
+      'title': title,
+      'content': content,
+      'plain_text': plainText,
+      'updated_at': now,
+      'dirty': 1,
+    }, where: 'id = ?', whereArgs: [id]);
+    revision.value++;
+  }
+
+  Future<void> remove(int id) async {
+    final now = DateTime.now().toIso8601String();
+    await ShopDb.instance.db.update('notes', {'deleted': 1, 'updated_at': now, 'dirty': 1}, where: 'id = ?', whereArgs: [id]);
+    revision.value++;
+  }
+}
+
+/// تاريخ مختصر للملاحظات: ٢٠٢٦/١٢/٢١ ٠٥:٠٥
+String noteStamp(Object? raw) {
+  final d = DateTime.tryParse('${raw ?? ''}');
+  if (d == null) return '';
+  String two(int v) => v < 10 ? '0$v' : '$v';
+  return '${d.year}/${two(d.month)}/${two(d.day)}  ${two(d.hour)}:${two(d.minute)}';
+}
+
+/// قائمة الملاحظات: بحث، إنشاء، وفتح.
+class NotesListPage extends StatefulWidget {
+  const NotesListPage({super.key});
+  @override State<NotesListPage> createState() => _NotesListPageState();
+}
+
+class _NotesListPageState extends State<NotesListPage> {
+  List<Map<String, Object?>> _items = [];
+  bool _loading = true;
+  String _q = '';
+  final TextEditingController _search = TextEditingController();
+
+  @override void initState() {
+    super.initState();
+    NotesStore.instance.revision.addListener(_load);
+    _load();
+  }
+
+  @override void dispose() {
+    NotesStore.instance.revision.removeListener(_load);
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final rows = await NotesStore.instance.all();
+    if (!mounted) return;
+    setState(() { _items = rows; _loading = false; });
+  }
+
+  List<Map<String, Object?>> get _shown {
+    final q = _q.trim();
+    if (q.isEmpty) return _items;
+    return _items.where((r) => '${r['title'] ?? ''}'.contains(q) || '${r['plain_text'] ?? ''}'.contains(q)).toList();
+  }
+
+  Future<void> _openNote(Map<String, Object?>? note) async {
+    var id = note == null ? 0 : ((note['id'] as num?)?.toInt() ?? 0);
+    var row = note;
+    if (id == 0) {
+      id = await NotesStore.instance.create();
+      row = await NotesStore.instance.one(id);
+    }
+    if (!mounted) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => NoteEditorPage(
+      noteId: id,
+      initialTitle: '${row?['title'] ?? ''}',
+      initialContent: '${row?['content'] ?? '{}'}',
+    )));
+    if (mounted) _load();
+  }
+
+  @override Widget build(BuildContext context) {
+    final shown = _shown;
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(title: const Text('نظّم معاملاتك'), backgroundColor: bg, foregroundColor: navy, elevation: 0),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openNote(null),
+        backgroundColor: brandFill,
+        foregroundColor: onBrand,
+        icon: const Icon(Icons.add),
+        label: const Text('ملاحظة جديدة', style: TextStyle(fontWeight: FontWeight.w700)),
+      ),
+      body: SafeArea(child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: _search,
+            onChanged: (v) => setState(() => _q = v),
+            textInputAction: TextInputAction.search,
+            style: TextStyle(fontSize: 13.5, color: navy),
+            decoration: InputDecoration(
+              hintText: 'ابحث في ملاحظاتك',
+              hintStyle: TextStyle(fontSize: 13, color: muted),
+              prefixIcon: Icon(Icons.search, size: 20, color: muted),
+              filled: true,
+              fillColor: card,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: line)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: line)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: brandFill)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Expanded(child: _loading
+            ? Center(child: CircularProgressIndicator(color: brandFill))
+            : shown.isEmpty
+              ? Center(child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    _q.trim().isEmpty ? 'لسه مفيش ملاحظات.\nاضغط «ملاحظة جديدة» وابدأ أول واحدة.' : 'مفيش نتائج مطابقة للبحث.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13.5, height: 1.9, color: muted, fontWeight: FontWeight.w600),
+                  ),
+                ))
+              : ListView.separated(
+                  padding: const EdgeInsets.only(bottom: 90),
+                  itemCount: shown.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (_, i) {
+                    final n = shown[i];
+                    final title = '${n['title'] ?? ''}'.trim();
+                    final body = '${n['plain_text'] ?? ''}'.trim();
+                    return Material(
+                      color: card,
+                      borderRadius: BorderRadius.circular(15),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(15),
+                        onTap: () => _openNote(n),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), border: Border.all(color: line)),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Text(title.isEmpty ? 'بدون عنوان' : title, textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: title.isEmpty ? muted : navy)),
+                            if (body.isNotEmpty) Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Text(body, textAlign: TextAlign.right, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, height: 1.7, color: muted)),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 7),
+                              child: Text(noteStamp(n['updated_at'] ?? n['created_at']), textAlign: TextAlign.right,
+                                style: TextStyle(fontSize: 10.5, color: muted)),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    );
+                  },
+                )),
+        ]),
+      )),
+    );
+  }
+}
+
+/// صفحة تحرير ملاحظة: عنوان + محرّر غني + شريط تنسيق + حفظ تلقائي.
+class NoteEditorPage extends StatefulWidget {
+  const NoteEditorPage({super.key, required this.noteId, required this.initialTitle, required this.initialContent});
+  final int noteId;
+  final String initialTitle;
+  final String initialContent;
+  @override State<NoteEditorPage> createState() => _NoteEditorPageState();
+}
+
+class _NoteEditorPageState extends State<NoteEditorPage> {
+  late final TextEditingController _titleCtl;
+  late final EditorState _editor;
+  Timer? _tick;
+  Selection? _lastSelection;
+  String _savedTitle = '';
+  String _savedContent = '';
+  bool _deleting = false;
+
+  @override void initState() {
+    super.initState();
+    _titleCtl = TextEditingController(text: widget.initialTitle);
+    _editor = _buildState(widget.initialContent);
+    _savedTitle = widget.initialTitle;
+    _savedContent = jsonEncode(_editor.document.toJson());
+    _editor.selectionNotifier.addListener(_rememberSelection);
+    _tick = Timer.periodic(const Duration(milliseconds: 1500), (_) => _save());
+  }
+
+  EditorState _buildState(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['document'] is Map) {
+        return EditorState(document: Document.fromJson(Map<String, dynamic>.from(decoded)));
+      }
+    } catch (e) {
+      logIt('MartIQ note open: $e');
+    }
+    return EditorState.blank(withInitialText: true);
+  }
+
+  void _rememberSelection() {
+    final s = _editor.selection;
+    if (s != null) _lastSelection = s;
+  }
+
+  String _plainText() {
+    try {
+      final parts = _editor.document.root.children.map((n) => n.delta?.toPlainText() ?? '').where((s) => s.trim().isNotEmpty);
+      return parts.join('\n');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _save() async {
+    if (_deleting) return;
+    try {
+      final title = _titleCtl.text;
+      final content = jsonEncode(_editor.document.toJson());
+      if (title == _savedTitle && content == _savedContent) return;
+      await NotesStore.instance.save(widget.noteId, title: title, content: content, plainText: _plainText());
+      _savedTitle = title;
+      _savedContent = content;
+    } catch (e) {
+      logIt('MartIQ note save: $e');
+    }
+  }
+
+  Selection? get _selection => _editor.selection ?? _lastSelection;
+
+  void _toggleAttr(String key) {
+    final sel = _selection;
+    if (sel == null) return;
+    _editor.toggleAttribute(key, selection: sel);
+    setState(() {});
+  }
+
+  void _setBlock(String type, {int? level}) {
+    final sel = _selection;
+    if (sel == null) return;
+    _editor.formatNode(sel, (node) {
+      if (node.type == type) {
+        return node.copyWith(type: ParagraphBlockKeys.type, attributes: {ParagraphBlockKeys.delta: (node.delta ?? Delta()).toJson()});
+      }
+      return node.copyWith(type: type, attributes: {
+        if (level != null) HeadingBlockKeys.level: level,
+        ParagraphBlockKeys.delta: (node.delta ?? Delta()).toJson(),
+      });
+    });
+    setState(() {});
+  }
+
+  Future<void> _insertTable() async {
+    final sel = _selection;
+    if (sel == null) return;
+    const rows = 2;
+    const cols = 2;
+    final cells = <Node>[];
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        cells.add(Node(
+          type: 'table/cell',
+          attributes: {'rowPosition': r, 'colPosition': c},
+          children: [paragraphNode(text: '')],
+        ));
+      }
+    }
+    final table = Node(
+      type: 'table',
+      attributes: {
+        'rowsLen': rows,
+        'colsLen': cols,
+        'colDefaultWidth': 160.0,
+        'rowDefaultHeight': 40.0,
+        'colMinimumWidth': 40.0,
+      },
+      children: cells,
+    );
+    final path = <int>[sel.endPath.first + 1];
+    final txn = _editor.transaction..insertNode(path, table);
+    await _editor.apply(txn);
+    setState(() {});
+  }
+
+  Future<void> _confirmDelete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: card,
+        title: Text('حذف الملاحظة', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 16)),
+        content: Text('هتتشال من جهازك ومن السحابة. تحب تكمل؟', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('إلغاء', style: TextStyle(color: muted, fontWeight: FontWeight.w700))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف', style: TextStyle(color: Color(0xFFC0392B), fontWeight: FontWeight.w800))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _deleting = true;
+    _tick?.cancel();
+    await NotesStore.instance.remove(widget.noteId);
+    if (!mounted) return;
+    Navigator.pop(context);
+  }
+
+  @override void dispose() {
+    _tick?.cancel();
+    if (!_deleting) _save();
+    _editor.selectionNotifier.removeListener(_rememberSelection);
+    _titleCtl.dispose();
+    _editor.dispose();
+    super.dispose();
+  }
+
+  Widget _toolButton(IconData icon, String label, VoidCallback onTap) => Padding(
+    padding: const EdgeInsets.only(left: 6),
+    child: Material(
+      color: softFill,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 17, color: navy),
+            if (label.isNotEmpty) ...[const SizedBox(width: 4), Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: navy))],
+          ]),
+        ),
+      ),
+    ),
+  );
+
+  @override Widget build(BuildContext context) {
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) { _save(); },
+      child: Scaffold(
+        backgroundColor: bg,
+        appBar: AppBar(
+          backgroundColor: bg,
+          foregroundColor: navy,
+          elevation: 0,
+          title: const Text('ملاحظة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          actions: [
+            IconButton(onPressed: _confirmDelete, icon: const Icon(Icons.delete_outline), color: const Color(0xFFC0392B), tooltip: 'حذف'),
+          ],
+        ),
+        body: SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+            child: TextField(
+              controller: _titleCtl,
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: navy),
+              decoration: InputDecoration(
+                hintText: 'عنوان الملاحظة',
+                hintStyle: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: muted),
+                filled: true,
+                fillColor: card,
+                contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: line)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: line)),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: brandFill)),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+              _toolButton(Icons.format_bold, '', () => _toggleAttr('bold')),
+              _toolButton(Icons.format_italic, '', () => _toggleAttr('italic')),
+              _toolButton(Icons.format_underline, '', () => _toggleAttr('underline')),
+              _toolButton(Icons.format_strikethrough, '', () => _toggleAttr('strikethrough')),
+              _toolButton(Icons.title, 'عنوان', () => _setBlock(HeadingBlockKeys.type, level: 1)),
+              _toolButton(Icons.format_list_bulleted, '', () => _setBlock(BulletedListBlockKeys.type)),
+              _toolButton(Icons.format_list_numbered, '', () => _setBlock(NumberedListBlockKeys.type)),
+              _toolButton(Icons.table_chart_outlined, 'جدول', _insertTable),
+            ]),
+          ),
+          Expanded(child: Container(
+            margin: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(15), border: Border.all(color: line)),
+            child: AppFlowyEditor(
+              editorState: _editor,
+              editorStyle: EditorStyle.desktop(
+                defaultTextDirection: TextDirection.rtl,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                textStyleConfiguration: TextStyleConfiguration(
+                  text: TextStyle(fontSize: 14, height: 1.8, color: navy),
+                ),
+              ),
+              disableAutoScroll: true,
+            ),
+          )),
+        ])),
+      ),
+    );
+  }
+}
