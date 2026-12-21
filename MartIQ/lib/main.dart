@@ -15518,6 +15518,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   late final af.EditorState _editor;
   Timer? _tick;
   af.Selection? _lastSelection;
+  double _availableWidth = 0;
   String _savedTitle = '';
   String _savedContent = '';
   bool _deleting = false;
@@ -15530,6 +15531,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     _savedContent = jsonEncode(_editor.document.toJson());
     _editor.selectionNotifier.addListener(_rememberSelection);
     _tick = Timer.periodic(const Duration(milliseconds: 1500), (_) => _save());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fitTables(_availableWidth));
   }
 
   af.EditorState _buildState(String raw) {
@@ -15596,17 +15598,48 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     setState(() {});
   }
 
+  /// عرض العمود اللي يخلي الجدول كله جوه عرض الصفحة.
+  double _colWidthFor(int cols) {
+    // 14 = هامش محرر الملاحظة جوه الكارت، عشان الجدول ما يلمسش الحد
+    final w = (_availableWidth > 40 ? _availableWidth : 320.0) - 14;
+    final cw = ((w - (cols + 1) * 2.0) / cols).floorToDouble();
+    return cw < 40 ? 40 : cw;
+  }
+
+  /// أي جدول أعرض من الصفحة بيتوزّع على العرض المتاح، فمفيش خروج أفقي.
+  void _fitTables(double width) {
+    if (width <= 0) return;
+    try {
+      for (final node in _editor.document.root.children) {
+        if (node.type != 'table') continue;
+        final t = af.TableNode(node: node);
+        final cols = t.colsLen;
+        if (cols < 1) continue;
+        if (t.tableWidth <= width + 0.5) continue;
+        final target = _colWidthFor(cols);
+        final txn = _editor.transaction;
+        for (var c = 0; c < cols; c++) {
+          t.setColWidth(c, target, transaction: txn, force: true);
+        }
+        _editor.apply(txn);
+      }
+    } catch (e) {
+      logIt('MartIQ note fit table: $e');
+    }
+  }
+
   Future<void> _insertTable() async {
     final sel = _selection;
     if (sel == null) return;
     const rows = 2;
     const cols = 2;
+    final cw = _colWidthFor(cols);
     final cells = <af.Node>[];
     for (var r = 0; r < rows; r++) {
       for (var c = 0; c < cols; c++) {
         cells.add(af.Node(
           type: 'table/cell',
-          attributes: {'rowPosition': r, 'colPosition': c},
+          attributes: {'rowPosition': r, 'colPosition': c, 'width': cw},
           children: [af.paragraphNode(text: '')],
         ));
       }
@@ -15616,7 +15649,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       attributes: {
         'rowsLen': rows,
         'colsLen': cols,
-        'colDefaultWidth': 160.0,
+        'colDefaultWidth': cw,
         'rowDefaultHeight': 40.0,
         'colMinimumWidth': 40.0,
       },
@@ -15661,6 +15694,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     }
     if (add) {
       af.TableActions.add(tableNode, (dir == af.TableDirection.row ? rowPos : colPos) + 1, _editor, dir);
+      if (dir == af.TableDirection.col) _fitTables(_availableWidth);
     } else {
       final rowsLen = (tableNode.attributes['rowsLen'] as int?) ?? 1;
       final colsLen = (tableNode.attributes['colsLen'] as int?) ?? 1;
@@ -15690,6 +15724,51 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final txn = _editor.transaction..updateNode(node, {'align': align});
     _editor.apply(txn);
     setState(() {});
+  }
+
+  Future<void> _confirmDeleteTable() async {
+    final sel = _selection;
+    final tp = sel == null ? null : _tablePathFor(sel.end.path);
+    if (sel == null || tp == null) {
+      _toast('حط المؤشر جوه الجدول الأول');
+      return;
+    }
+    final node = _editor.getNodeAtPath(tp);
+    if (node == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: card,
+        title: Text('حذف الجدول', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 16)),
+        content: Text('هيتشال الجدول كله من الملاحظة. تحب تكمل؟', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('إلغاء', style: TextStyle(color: muted, fontWeight: FontWeight.w700))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف', style: TextStyle(color: Color(0xFFC0392B), fontWeight: FontWeight.w800))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final txn = _editor.transaction..deleteNode(node);
+    await _editor.apply(txn);
+    setState(() {});
+  }
+
+  bool _refreshing = false;
+
+  Future<void> _refreshNow() async {
+    if (_refreshing) return;
+    await _save();
+    setState(() => _refreshing = true);
+    try {
+      await SyncService.syncNow();
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  Future<void> _openNotifications() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsPage()));
+    if (mounted) setState(() {});
   }
 
   Future<void> _confirmDelete() async {
@@ -15722,6 +15801,27 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     super.dispose();
   }
 
+  Widget _menuButton({required IconData icon, required String label, required List<PopupMenuEntry<String>> items, required void Function(String) onPick}) => Padding(
+    padding: const EdgeInsets.only(left: 6),
+    child: PopupMenuButton<String>(
+      tooltip: label,
+      onSelected: onPick,
+      itemBuilder: (_) => items,
+      color: card,
+      offset: const Offset(0, 40),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: softFill, borderRadius: BorderRadius.circular(10)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 17, color: navy),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: navy)),
+          Icon(Icons.arrow_drop_down, size: 18, color: navy),
+        ]),
+      ),
+    ),
+  );
+
   Widget _toolButton(IconData icon, String label, VoidCallback onTap) => Padding(
     padding: const EdgeInsets.only(left: 6),
     child: Material(
@@ -15748,9 +15848,19 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(
-          title: const Text('ملاحظة'),
+          centerTitle: true,
+          title: brandWordmark(size: 20, weight: FontWeight.w800),
           actions: [
+            IconButton(
+              tooltip: 'تحديث',
+              onPressed: _refreshing ? null : _refreshNow,
+              icon: _refreshing
+                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: navy))
+                  : Icon(Icons.refresh_rounded, color: navy),
+            ),
+            IconButton(tooltip: 'الإشعارات', onPressed: _openNotifications, icon: Icon(Icons.notifications_none_rounded, color: navy)),
             IconButton(onPressed: _confirmDelete, icon: const Icon(Icons.delete_outline), color: const Color(0xFFC0392B), tooltip: 'حذف'),
+            const SizedBox(width: 4),
           ],
         ),
         body: SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -15783,20 +15893,43 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               _toolButton(Icons.format_list_bulleted, '', () => _setBlock(af.BulletedListBlockKeys.type)),
               _toolButton(Icons.format_list_numbered, '', () => _setBlock(af.NumberedListBlockKeys.type)),
               _toolButton(Icons.table_chart_outlined, 'جدول', _insertTable),
-              _toolButton(Icons.playlist_add, 'صف +', () => _tableAction(true, af.TableDirection.row)),
-              _toolButton(Icons.playlist_remove, 'صف −', () => _tableAction(false, af.TableDirection.row)),
-              _toolButton(Icons.view_column_outlined, 'عمود +', () => _tableAction(true, af.TableDirection.col)),
-              _toolButton(Icons.view_week_outlined, 'عمود −', () => _tableAction(false, af.TableDirection.col)),
-              _toolButton(Icons.format_align_right, 'يمين', () => _alignTable('right')),
-              _toolButton(Icons.format_align_center, 'وسط', () => _alignTable('center')),
-              _toolButton(Icons.format_align_left, 'شمال', () => _alignTable('left')),
+              _menuButton(
+                icon: Icons.table_rows_outlined,
+                label: 'الصفوف والأعمدة',
+                items: const [
+                  PopupMenuItem(value: 'row_add', child: Text('صف +')),
+                  PopupMenuItem(value: 'row_del', child: Text('صف −')),
+                  PopupMenuItem(value: 'col_add', child: Text('عمود +')),
+                  PopupMenuItem(value: 'col_del', child: Text('عمود −')),
+                  PopupMenuItem(value: 'delete_table', child: Text('حذف الجدول', style: TextStyle(color: Color(0xFFC0392B)))),
+                ],
+                onPick: (v) {
+                  if (v == 'row_add') _tableAction(true, af.TableDirection.row);
+                  if (v == 'row_del') _tableAction(false, af.TableDirection.row);
+                  if (v == 'col_add') _tableAction(true, af.TableDirection.col);
+                  if (v == 'col_del') _tableAction(false, af.TableDirection.col);
+                  if (v == 'delete_table') _confirmDeleteTable();
+                },
+              ),
+              _menuButton(
+                icon: Icons.format_align_right,
+                label: 'محاذاة',
+                items: const [
+                  PopupMenuItem(value: 'right', child: Text('يمين')),
+                  PopupMenuItem(value: 'center', child: Text('وسط')),
+                  PopupMenuItem(value: 'left', child: Text('شمال')),
+                ],
+                onPick: _alignTable,
+              ),
             ]),
           ),
           Expanded(child: Container(
             margin: const EdgeInsets.fromLTRB(14, 8, 14, 12),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(15), border: Border.all(color: line)),
-            child: af.AppFlowyEditor(
+            child: LayoutBuilder(builder: (ctx, cons) {
+              _availableWidth = cons.maxWidth;
+              return af.AppFlowyEditor(
               editorState: _editor,
               editorStyle: af.EditorStyle.desktop(
                 defaultTextDirection: 'rtl',
@@ -15812,7 +15945,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 final align = a == 'center' ? Alignment.center : (a == 'left' ? Alignment.centerLeft : Alignment.centerRight);
                 return Align(alignment: align, child: child);
               },
-            ),
+            );
+            }),
           )),
         ])),
       ),
