@@ -15726,6 +15726,50 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     setState(() {});
   }
 
+  /// تعريض/تضييق العمود اللي المؤشر جواه، وباقي الأعمدة بتتوزّع عشان الجدول يفضل جوه الصفحة.
+  void _resizeColumn(double delta) {
+    final sel = _selection;
+    final tp = sel == null ? null : _tablePathFor(sel.end.path);
+    if (sel == null || tp == null) {
+      _toast('حط المؤشر جوه الجدول الأول');
+      return;
+    }
+    final node = _editor.getNodeAtPath(tp);
+    if (node == null) return;
+    final t = af.TableNode(node: node);
+    final cols = t.colsLen;
+    if (cols < 2) {
+      _toast('الجدول فيه عمود واحد بس');
+      return;
+    }
+    var colPos = 0;
+    if (sel.end.path.length > tp.length) {
+      final cell = _editor.getNodeAtPath(sel.end.path.sublist(0, tp.length + 1));
+      colPos = (cell?.attributes['colPosition'] as int?) ?? 0;
+    }
+    final total = (_availableWidth > 40 ? _availableWidth : 320.0) - 14;
+    final usable = total - 2.0 * (cols + 1);
+    final others = cols - 1;
+    const minW = 60.0;
+    final maxW = usable - others * minW;
+    if (maxW < minW) {
+      _toast('عدد الأعمدة كبير على العرض المتاح');
+      return;
+    }
+    final cur = t.getColWidth(colPos);
+    var target = cur + delta;
+    if (target < minW) target = minW;
+    if (target > maxW) target = maxW;
+    if ((target - cur).abs() < 0.5) return;
+    final restW = (usable - target) / others;
+    final txn = _editor.transaction;
+    for (var c = 0; c < cols; c++) {
+      t.setColWidth(c, c == colPos ? target : restW, transaction: txn, force: true);
+    }
+    _editor.apply(txn);
+    setState(() {});
+  }
+
   Future<void> _confirmDeleteTable() async {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
@@ -15901,6 +15945,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                   PopupMenuItem(value: 'row_del', child: Text('صف −')),
                   PopupMenuItem(value: 'col_add', child: Text('عمود +')),
                   PopupMenuItem(value: 'col_del', child: Text('عمود −')),
+                  PopupMenuItem(value: 'col_wider', child: Text('العمود أعرض')),
+                  PopupMenuItem(value: 'col_narrower', child: Text('العمود أضيق')),
                   PopupMenuItem(value: 'delete_table', child: Text('حذف الجدول', style: TextStyle(color: Color(0xFFC0392B)))),
                 ],
                 onPick: (v) {
@@ -15908,6 +15954,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                   if (v == 'row_del') _tableAction(false, af.TableDirection.row);
                   if (v == 'col_add') _tableAction(true, af.TableDirection.col);
                   if (v == 'col_del') _tableAction(false, af.TableDirection.col);
+                  if (v == 'col_wider') _resizeColumn(40);
+                  if (v == 'col_narrower') _resizeColumn(-40);
                   if (v == 'delete_table') _confirmDeleteTable();
                 },
               ),
