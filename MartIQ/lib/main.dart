@@ -9596,7 +9596,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
           _sideCard(Icons.menu_book_outlined, 'دليل الاستخدام', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const UsageGuidePage())); }, subtitle: 'شرح كل شاشة وميزة خطوة بخطوة', highlight: true),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
-          _sideCard(Icons.sticky_note_2_outlined, 'نظّم معاملاتك', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const NotesListPage())); }, subtitle: 'نظّم تعاملاتك وسجّل كل حاجة'),
+          _sideCard(Icons.sticky_note_2_outlined, 'نظّم معاملاتك', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const NotesListPage())); }, subtitle: 'نظّم تعاملاتك وسجّل كل شيء'),
           _darkModeCard(),
           _sideCard(Icons.chat_bubble_outline, 'تواصل معنا', () { Navigator.pop(context); _contactWhatsapp(); }, subtitle: 'تواصل معنا على واتساب', tint: const Color(0xFF25D366)),
           if (AccountStore.instance.adminVisible)
@@ -15457,7 +15457,7 @@ class _NotesListPageState extends State<NotesListPage> {
               ? Center(child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
-                    _q.trim().isEmpty ? 'لسه مفيش ملاحظات.\nاضغط «ملاحظة جديدة» وابدأ أول واحدة.' : 'مفيش نتائج مطابقة للبحث.',
+                    _q.trim().isEmpty ? 'لا توجد ملاحظات بعد.\nاضغط «ملاحظة جديدة» لبدء أول ملاحظة.' : 'لا توجد نتائج مطابقة للبحث.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13.5, height: 1.9, color: muted, fontWeight: FontWeight.w600),
                   ),
@@ -15680,7 +15680,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
-      _toast('حط المؤشر جوه الجدول الأول');
+      _toast('ضع المؤشر داخل الجدول أولًا');
       return;
     }
     final tableNode = _editor.getNodeAtPath(tp);
@@ -15699,11 +15699,11 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       final rowsLen = (tableNode.attributes['rowsLen'] as int?) ?? 1;
       final colsLen = (tableNode.attributes['colsLen'] as int?) ?? 1;
       if (dir == af.TableDirection.row && rowsLen <= 1) {
-        _toast('الجدول لازم يبقى فيه صف واحد على الأقل');
+        _toast('يجب أن يحتوي الجدول على صف واحد على الأقل');
         return;
       }
       if (dir == af.TableDirection.col && colsLen <= 1) {
-        _toast('الجدول لازم يبقى فيه عمود واحد على الأقل');
+        _toast('يجب أن يحتوي الجدول على عمود واحد على الأقل');
         return;
       }
       af.TableActions.delete(tableNode, dir == af.TableDirection.row ? rowPos : colPos, _editor, dir);
@@ -15716,7 +15716,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
-      _toast('حط المؤشر جوه الجدول الأول');
+      _toast('ضع المؤشر داخل الجدول أولًا');
       return;
     }
     final node = _editor.getNodeAtPath(tp);
@@ -15731,7 +15731,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
-      _toast('حط المؤشر جوه الجدول الأول');
+      _toast('ضع المؤشر داخل الجدول أولًا');
       return;
     }
     final node = _editor.getNodeAtPath(tp);
@@ -15739,7 +15739,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final t = af.TableNode(node: node);
     final cols = t.colsLen;
     if (cols < 2) {
-      _toast('الجدول فيه عمود واحد بس');
+      _toast('الجدول يحتوي على عمود واحد فقط');
       return;
     }
     var colPos = 0;
@@ -15753,7 +15753,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     const minW = 60.0;
     final maxW = usable - others * minW;
     if (maxW < minW) {
-      _toast('عدد الأعمدة كبير على العرض المتاح');
+      _toast('عدد الأعمدة أكبر من العرض المتاح');
       return;
     }
     final cur = t.getColWidth(colPos);
@@ -15774,7 +15774,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
-      _toast('حط المؤشر جوه الجدول الأول');
+      _toast('ضع المؤشر داخل الجدول أولًا');
       return;
     }
     final node = _editor.getNodeAtPath(tp);
@@ -15784,7 +15784,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       builder: (ctx) => AlertDialog(
         backgroundColor: card,
         title: Text('حذف الجدول', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 16)),
-        content: Text('هيتشال الجدول كله من الملاحظة. تحب تكمل؟', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
+        content: Text('سيُحذف الجدول بالكامل من الملاحظة. هل تريد المتابعة؟', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('إلغاء', style: TextStyle(color: muted, fontWeight: FontWeight.w700))),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف', style: TextStyle(color: Color(0xFFC0392B), fontWeight: FontWeight.w800))),
@@ -15821,7 +15821,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       builder: (ctx) => AlertDialog(
         backgroundColor: card,
         title: Text('حذف الملاحظة', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 16)),
-        content: Text('هتتشال من جهازك ومن السحابة. تحب تكمل؟', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
+        content: Text('ستُحذف من جهازك ومن السحابة. هل تريد المتابعة؟', style: TextStyle(color: navy, fontSize: 13.5, height: 1.7)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('إلغاء', style: TextStyle(color: muted, fontWeight: FontWeight.w700))),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف', style: TextStyle(color: Color(0xFFC0392B), fontWeight: FontWeight.w800))),
@@ -15941,12 +15941,12 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 icon: Icons.table_rows_outlined,
                 label: 'الصفوف والأعمدة',
                 items: const [
-                  PopupMenuItem(value: 'row_add', child: Text('صف +')),
-                  PopupMenuItem(value: 'row_del', child: Text('صف −')),
-                  PopupMenuItem(value: 'col_add', child: Text('عمود +')),
-                  PopupMenuItem(value: 'col_del', child: Text('عمود −')),
-                  PopupMenuItem(value: 'col_wider', child: Text('العمود أعرض')),
-                  PopupMenuItem(value: 'col_narrower', child: Text('العمود أضيق')),
+                  PopupMenuItem(value: 'row_add', child: Text('إضافة صف')),
+                  PopupMenuItem(value: 'row_del', child: Text('حذف صف')),
+                  PopupMenuItem(value: 'col_add', child: Text('إضافة عمود')),
+                  PopupMenuItem(value: 'col_del', child: Text('حذف عمود')),
+                  PopupMenuItem(value: 'col_wider', child: Text('توسيع العمود')),
+                  PopupMenuItem(value: 'col_narrower', child: Text('تضييق العمود')),
                   PopupMenuItem(value: 'delete_table', child: Text('حذف الجدول', style: TextStyle(color: Color(0xFFC0392B)))),
                 ],
                 onPick: (v) {
