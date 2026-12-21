@@ -32,5 +32,5 @@ flutter:
     - assets/app_logo.png
     - assets/splash.png
     - assets/wa.png
-    - assets/calc_fab.png
-    - assets/calc_fab_light.png
+    - assets/calc_fab_white.png
+    - assets/calc_fab_navy.png
