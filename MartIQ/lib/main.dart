@@ -15637,6 +15637,21 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     setState(() {});
   }
 
+  /// محاذاة الجدول: يمين (الافتراضي) أو وسط أو شمال.
+  void _alignTable(String align) {
+    final sel = _selection;
+    final tp = sel == null ? null : _tablePathFor(sel.endPath);
+    if (sel == null || tp == null) {
+      _toast('حط المؤشر جوه الجدول الأول');
+      return;
+    }
+    final node = _editor.getNodeAtPath(tp);
+    if (node == null) return;
+    final txn = _editor.transaction..updateNode(node, {'align': align});
+    _editor.apply(txn);
+    setState(() {});
+  }
+
   Future<void> _confirmDelete() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -15735,6 +15750,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               _toolButton(Icons.playlist_remove, 'صف −', () => _tableAction(false, TableDirection.row)),
               _toolButton(Icons.view_column_outlined, 'عمود +', () => _tableAction(true, TableDirection.col)),
               _toolButton(Icons.view_week_outlined, 'عمود −', () => _tableAction(false, TableDirection.col)),
+              _toolButton(Icons.format_align_right, 'يمين', () => _alignTable('right')),
+              _toolButton(Icons.format_align_center, 'وسط', () => _alignTable('center')),
+              _toolButton(Icons.format_align_left, 'شمال', () => _alignTable('left')),
             ]),
           ),
           Expanded(child: Container(
@@ -15751,6 +15769,12 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 ),
               ),
               disableAutoScroll: true,
+              blockWrapper: (context, {required Node node, required Widget child}) {
+                if (node.type != 'table') return child;
+                final a = '${node.attributes['align'] ?? 'right'}';
+                final align = a == 'center' ? Alignment.center : (a == 'left' ? Alignment.centerLeft : Alignment.centerRight);
+                return Align(alignment: align, child: child);
+              },
             ),
           )),
         ])),
