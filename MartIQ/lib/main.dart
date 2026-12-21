@@ -15739,7 +15739,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   }
 
   /// محاذاة الجدول: يمين (الافتراضي) أو وسط أو شمال.
-  void _alignTable(String align) {
+  Future<void> _alignTable(String align) async {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
@@ -15750,12 +15750,13 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     if (node == null) return;
     // لازم ندمج مع الأعمدة الموجودة، لأن updateNode بيستبدل خريطة الصفات بالكامل
     final txn = _editor.transaction..updateNode(node, {...node.attributes, 'align': align});
-    _editor.apply(txn);
+    await _editor.apply(txn);
+    _editorFocus.requestFocus();
     setState(() {});
   }
 
   /// تعريض/تضييق العمود اللي المؤشر جواه، وباقي الأعمدة بتتوزّع عشان الجدول يفضل جوه الصفحة.
-  void _resizeColumn(double delta) {
+  Future<void> _resizeColumn(double delta) async {
     final sel = _selection;
     final tp = sel == null ? null : _tablePathFor(sel.end.path);
     if (sel == null || tp == null) {
