@@ -9602,7 +9602,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
-          _sideCard(Icons.lock_outline_rounded, 'رمز القفل', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => PinScreen(mode: PinLock.instance.hasPin ? PinMode.change : PinMode.create))); }, subtitle: 'تغيير رمز قفل الحساب'),
           _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
