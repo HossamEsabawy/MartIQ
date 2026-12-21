@@ -2677,6 +2677,16 @@ Future<void> ensureSyncColumns(Database d) async {
     // مردود اتسجل قبل بداية المخزون على السيرفر: بيتحسب في الأرباح بس من غير حركة مخزون
     if (t == 'returns' && !names.contains('stock_applied')) await d.execute('ALTER TABLE returns ADD COLUMN stock_applied INTEGER NOT NULL DEFAULT 1');
   }
+  // فهارس المزامنة: الدورة بتقرا الصفوف المتغيّرة بس (dirty = 1) وبتدوّر بالمفتاح،
+  // فمن غير الفهرس كل لفة بتعمل مسح كامل للجدول.
+  for (final t in kSyncTables) {
+    try {
+      await d.execute('CREATE INDEX IF NOT EXISTS idx_${t}_dirty ON $t(dirty)');
+      await d.execute('CREATE INDEX IF NOT EXISTS idx_${t}_sync ON $t(sync_id)');
+    } catch (e) {
+      logIt('MartIQ sync index $t: $e');
+    }
+  }
   await d.execute('CREATE TABLE IF NOT EXISTS notif_cache(id TEXT PRIMARY KEY, title TEXT, body TEXT, created_at TEXT, user_id TEXT)');
   await ensureReturnsTable(d);
   await ensurePartyTables(d);
@@ -6832,7 +6842,9 @@ class SyncService {
         _bumpProgress();
       }
       final prefs = await SharedPreferences.getInstance();
-      // تصليح المفاتيح الناقصة دايمًا (رخيص)، والمكررة مرة واحدة لكل حساب.
+      // تصليح المفاتيح مرة واحدة لكل حساب: الصفوف الجديدة بتاخد مفتاح وقت الإضافة،
+      // والاستعادة بتولّد لكل صف مفتاح، فمفيش داعي نمسح الجداول كل لفة.
+      // الناقص بيتعبّى كل لفة بس بفهرس على sync_id (رخيص جدًا)، والمكرر مرة واحدة بس.
       await db.ensureSyncIds();
       if (!(prefs.getBool(accountScopedKey('sync_ids_deduped')) ?? false)) {
         final fixedIds = await dedupeSyncIds(db.db);
