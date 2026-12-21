@@ -15350,10 +15350,28 @@ class _NotesListPageState extends State<NotesListPage> {
     super.dispose();
   }
 
+  bool _refreshing = false;
+
   Future<void> _load() async {
     final rows = await NotesStore.instance.all();
     if (!mounted) return;
     setState(() { _items = rows; _loading = false; });
+  }
+
+  Future<void> _refreshNow() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await SyncService.syncNow();
+      await _load();
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  Future<void> _openNotifications() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsPage()));
+    if (mounted) setState(() {});
   }
 
   List<Map<String, Object?>> get _shown {
@@ -15382,7 +15400,21 @@ class _NotesListPageState extends State<NotesListPage> {
     final shown = _shown;
     return Scaffold(
       backgroundColor: bg,
-      appBar: AppBar(title: const Text('نظّم معاملاتك')),
+      appBar: AppBar(
+        centerTitle: true,
+        title: brandWordmark(size: 20, weight: FontWeight.w800),
+        actions: [
+          IconButton(
+            tooltip: 'تحديث',
+            onPressed: _refreshing ? null : _refreshNow,
+            icon: _refreshing
+                ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: navy))
+                : Icon(Icons.refresh_rounded, color: navy),
+          ),
+          IconButton(tooltip: 'الإشعارات', onPressed: _openNotifications, icon: Icon(Icons.notifications_none_rounded, color: navy)),
+          const SizedBox(width: 4),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openNote(null),
         backgroundColor: brandFill,
