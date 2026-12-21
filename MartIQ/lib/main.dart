@@ -9243,29 +9243,51 @@ const Color kConfirmFill = Color(0xFF2C4A64);
 const Color kChipSelected = Color(0xFF2C4A64);
 
 /// دايرة تقدّم المزامنة: حلقة خارجية بالنسبة الحقيقية، وحلقة صغيرة بتلف جواها، والنسبة في النص.
-class SyncProgressRing extends StatelessWidget {
-  const SyncProgressRing({super.key, this.size = 34});
+/// دايرة المزامنة: هي الحالة وهي الزرار.
+/// شغالة: قوس تقدّم + النسبة في النص. خلصت: علامة صح بس من غير أي نص.
+/// فيه خطأ: أيقونة تحذير بلون الخطر. الضغط عليها بيبدأ مزامنة جديدة.
+/// كل الألوان من الثيم (ink/line/surface) عشان تبان في الفاتح والداكن.
+class SyncStatusButton extends StatelessWidget {
+  const SyncStatusButton({super.key, this.size = 38, this.onTap});
   final double size;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<double>(
-    valueListenable: SyncService.progress,
-    builder: (_, p, __) {
-      final pct = (p * 100).clamp(0, 100).round();
-      return SizedBox(
-        width: size,
-        height: size,
-        child: Stack(alignment: Alignment.center, children: [
-          SizedBox(
-            width: size,
-            height: size,
-            child: CircularProgressIndicator(value: p, strokeWidth: 3, backgroundColor: line, color: brandFill),
-          ),
-          SizedBox(width: size * 0.56, height: size * 0.56, child: CircularProgressIndicator(strokeWidth: 1.6, color: sage)),
-          Text('$pct%', style: TextStyle(fontSize: size * 0.26, fontWeight: FontWeight.w800, color: navy)),
-        ]),
-      );
-    },
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: SyncService.isRunning,
+    builder: (_, running, __) => ValueListenableBuilder<double>(
+      valueListenable: SyncService.progress,
+      builder: (_, p, __) {
+        final err = !running && SyncService.lastErrorDetail.isNotEmpty;
+        final pct = (p * 100).clamp(0, 100).round();
+        final Widget body = SizedBox(
+          width: size,
+          height: size,
+          child: Stack(alignment: Alignment.center, children: [
+            // خلفية صلبة: بتضمن تباين النسبة في الوضعين
+            Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: softFill, border: Border.all(color: line)),
+            ),
+            if (running)
+              SizedBox(
+                width: size,
+                height: size,
+                child: CircularProgressIndicator(value: p <= 0 ? null : p, strokeWidth: 3, backgroundColor: line, color: brandFill),
+              ),
+            if (running)
+              Text('$pct%', style: TextStyle(fontSize: size * 0.28, fontWeight: FontWeight.w800, color: navy, height: 1))
+            else if (err)
+              Icon(Icons.priority_high_rounded, size: size * 0.5, color: danger)
+            else
+              Icon(Icons.check_rounded, size: size * 0.58, color: sage),
+          ]),
+        );
+        if (onTap == null) return body;
+        return GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: body);
+      },
+    ),
   );
 }
 
@@ -9435,24 +9457,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
     // فحص التحديث في الخلفية بعد أول رسم: ما بيوقفش فتح التطبيق ولا بيستنى الشبكة
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdate());
-    // مزامنة في الخلفية خلصت: نقول للمستخدم «تمت المزامنة» من غير ما نعطّله
-    SyncService.isRunning.addListener(_onSyncRunningChanged);
   }
 
   bool _tapSync = false;
-  bool _wasSyncing = false;
 
-  /// لما مزامنة (مش من ضغطة المستخدم) توصل ١٠٠٪: رسالة قصيرة، والتطبيق شغال عادي.
-  void _onSyncRunningChanged() {
-    final running = SyncService.isRunning.value;
-    if (running) { _wasSyncing = true; return; }
-    if (!_wasSyncing) return;
-    _wasSyncing = false;
-    if (_tapSync || !mounted) return;
-    if (SyncService.progress.value < 0.999) return;
-    final msg = SyncService.lastResultMessage;
-    if (msg.isEmpty) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(msg)));
+  /// مزامنة من ضغطة المستخدم: مفيش أي إشعار نجاح — الحالة بتظهر في الدايرة.
+  /// الخطأ بس هو اللي بيفتح نافذة التفاصيل.
+  Future<void> _startSync({bool popFirst = false}) async {
+    if (popFirst && Navigator.of(context).canPop()) Navigator.pop(context);
+    _tapSync = true;
+    final err = await SyncService.syncNow();
+    _tapSync = false;
+    if (!mounted) return;
+    setState(() {});
+    if (err != null) _showSyncError();
   }
 
   AppReleaseInfo? _update;
@@ -9469,7 +9487,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   @override void dispose() {
     _netTimer?.cancel();
     appThemeMode.removeListener(_onThemeMode);
-    SyncService.isRunning.removeListener(_onSyncRunningChanged);
     _swipeAnim.dispose();
     _drag.dispose();
     _peekScroll.dispose();
@@ -9902,25 +9919,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
           ValueListenableBuilder<bool>(
             valueListenable: SyncService.isRunning,
-            builder: (_, syncing, __) => _sideCard(
-              Icons.sync,
-              syncing ? 'جاري المزامنة' : 'مزامنة الآن',
-              () async {
-                Navigator.pop(context);
-                _tapSync = true;
-                final err = await SyncService.syncNow();
-                _tapSync = false;
-                if (!mounted) return;
-                setState(() {});
-                final msg = err ?? (SyncService.lastResultMessage.isEmpty ? 'تمت المزامنة' : SyncService.lastResultMessage);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(msg)));
-                if (err != null) _showSyncError();
-              },
-              subtitle: syncing
-                  ? (SyncService.lastResultMessage.isEmpty ? 'جارٍ رفع التغييرات المحلية…' : SyncService.lastResultMessage)
-                  : (SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
-              trailing: syncing ? const SyncProgressRing() : null,
-            ),
+            builder: (_, syncing, __) {
+              final err = !syncing && SyncService.lastErrorDetail.isNotEmpty;
+              return _sideCard(
+                Icons.sync,
+                syncing ? 'جارٍ المزامنة' : 'مزامنة الآن',
+                () => _startSync(popFirst: true),
+                // نص الحالة للخطأ بس. النجاح مفيش له أي نص — الحالة كلها في الدايرة.
+                subtitle: err ? 'لم تكتمل المزامنة، اضغط للمحاولة مرة أخرى' : (syncing ? 'جارٍ رفع التغييرات المحلية…' : null),
+                tint: err ? danger : null,
+                trailing: SyncStatusButton(onTap: () => _startSync(popFirst: true)),
+              );
+            },
           ),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
