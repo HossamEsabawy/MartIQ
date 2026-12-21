@@ -15588,6 +15588,55 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     setState(() {});
   }
 
+  Path? _tablePathFor(Path endPath) {
+    for (var i = endPath.length; i >= 1; i--) {
+      final p = endPath.sublist(0, i);
+      final n = _editor.getNodeAtPath(p);
+      if (n != null && n.type == 'table') return p;
+    }
+    return null;
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(msg)));
+  }
+
+  /// إضافة/حذف صف أو عمود في الجدول اللي المؤشر جواه.
+  void _tableAction(bool add, TableDirection dir) {
+    final sel = _selection;
+    final tp = sel == null ? null : _tablePathFor(sel.endPath);
+    if (sel == null || tp == null) {
+      _toast('حط المؤشر جوه الجدول الأول');
+      return;
+    }
+    final tableNode = _editor.getNodeAtPath(tp);
+    if (tableNode == null) return;
+    var rowPos = 0;
+    var colPos = 0;
+    if (sel.endPath.length > tp.length) {
+      final cell = _editor.getNodeAtPath(sel.endPath.sublist(0, tp.length + 1));
+      rowPos = (cell?.attributes['rowPosition'] as int?) ?? 0;
+      colPos = (cell?.attributes['colPosition'] as int?) ?? 0;
+    }
+    if (add) {
+      TableActions.add(tableNode, (dir == TableDirection.row ? rowPos : colPos) + 1, _editor, dir);
+    } else {
+      final rowsLen = (tableNode.attributes['rowsLen'] as int?) ?? 1;
+      final colsLen = (tableNode.attributes['colsLen'] as int?) ?? 1;
+      if (dir == TableDirection.row && rowsLen <= 1) {
+        _toast('الجدول لازم يبقى فيه صف واحد على الأقل');
+        return;
+      }
+      if (dir == TableDirection.col && colsLen <= 1) {
+        _toast('الجدول لازم يبقى فيه عمود واحد على الأقل');
+        return;
+      }
+      TableActions.delete(tableNode, dir == TableDirection.row ? rowPos : colPos, _editor, dir);
+    }
+    setState(() {});
+  }
+
   Future<void> _confirmDelete() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -15682,6 +15731,10 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               _toolButton(Icons.format_list_bulleted, '', () => _setBlock(BulletedListBlockKeys.type)),
               _toolButton(Icons.format_list_numbered, '', () => _setBlock(NumberedListBlockKeys.type)),
               _toolButton(Icons.table_chart_outlined, 'جدول', _insertTable),
+              _toolButton(Icons.playlist_add, 'صف +', () => _tableAction(true, TableDirection.row)),
+              _toolButton(Icons.playlist_remove, 'صف −', () => _tableAction(false, TableDirection.row)),
+              _toolButton(Icons.view_column_outlined, 'عمود +', () => _tableAction(true, TableDirection.col)),
+              _toolButton(Icons.view_week_outlined, 'عمود −', () => _tableAction(false, TableDirection.col)),
             ]),
           ),
           Expanded(child: Container(
