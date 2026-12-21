@@ -9596,7 +9596,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
           _sideCard(Icons.menu_book_outlined, 'دليل الاستخدام', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const UsageGuidePage())); }, subtitle: 'شرح كل شاشة وميزة خطوة بخطوة', highlight: true),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
-          _sideCard(Icons.sticky_note_2_outlined, 'نظّم معاملاتك', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const NotesListPage())); }, subtitle: 'نظّم تعاملاتك وسجّل كل شيء'),
+          _sideCard(Icons.sticky_note_2_outlined, 'نظّم معاملاتك', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const NotesListPage())); }, subtitle: 'سجّل معاملاتك ونظّمها في مكان واحد'),
           _darkModeCard(),
           _sideCard(Icons.chat_bubble_outline, 'تواصل معنا', () { Navigator.pop(context); _contactWhatsapp(); }, subtitle: 'تواصل معنا على واتساب', tint: const Color(0xFF25D366)),
           if (AccountStore.instance.adminVisible)
