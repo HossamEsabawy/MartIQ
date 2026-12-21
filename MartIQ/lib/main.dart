@@ -6242,6 +6242,10 @@ class SyncService {
   /// في نص الحذف ولا بعده. أي مزامنة أو سحب بيتجاهل نفسه وهو مفعّل.
   static bool paused = false;
   static String lastSyncLabel = '';
+  /// رسالة آخر مزامنة للعرض — بتوضح إيه اللي حصل فعلًا (رفع/نزل/مفيش تغييرات).
+  static String lastResultMessage = '';
+  static int _pushedRows = 0;
+  static int _pulledRows = 0;
   /// آخر سبب حقيقي للفشل — بنحفظه عشان يبان للمستخدم وينسخه ويبعته.
   static String lastErrorDetail = '';
 
@@ -6645,6 +6649,7 @@ class SyncService {
         } else if (table == 'notes') {
           await db.applyRemoteNote(row);
         }
+        _pulledRows++;
         } catch (e) {
           logIt('MartIQ apply $table failed: $e');
           AccountStore.instance.notePermissionError(e);
@@ -6678,8 +6683,8 @@ class SyncService {
   static DateTime? lastSuccessAt;
 
   static Future<String?> syncNow() async {
-    if (paused) return null;
-    if (running) return null;
+    if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، حاول بعد لحظات'; return null; }
+    if (running) { lastResultMessage = 'المزامنة شغالة بالفعل'; return null; }
     if (!cloudReady) return 'بانتظار الاتصال بالإنترنت';
     final auth = Supabase.instance.client.auth;
     final user = auth.currentUser;
@@ -6696,6 +6701,9 @@ class SyncService {
     }
     running = true;
     lastErrorDetail = '';
+    lastResultMessage = '';
+    _pushedRows = 0;
+    _pulledRows = 0;
     try {
       final db = ShopDb.instance;
       await db.ensureSyncIds();
@@ -6986,6 +6994,7 @@ class SyncService {
           done.add('${row['sync_id']}');
         }
         await db.markSynced(table, done);
+        _pushedRows += done.length;
         } catch (e) {
           // جدول واحد بيفشل ميعطلش باقي المزامنة
           logIt('MartIQ push $table failed: $e');
@@ -7092,10 +7101,12 @@ class SyncService {
       }
       if (accessGone) {
         logIt('MartIQ sync: access gate closed the run');
+        lastResultMessage = 'المزامنة متوقفة لحد ما يتم تفعيل الحساب';
         return null;
       }
       if (sessionGone) {
         logIt('MartIQ sync: session ended, asking for login');
+        lastResultMessage = 'انتهت الجلسة، سجّل الدخول مرة أخرى';
         return null;
       }
       if (failed.isNotEmpty) {
@@ -7105,6 +7116,9 @@ class SyncService {
       // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
       unawaited(syncDevicesRegistry());
       lastSuccessAt = DateTime.now();
+      lastResultMessage = _pushedRows > 0
+          ? 'تمت المزامنة — رُفع $_pushedRows صف ونزل $_pulledRows'
+          : 'تمت المزامنة — مفيش تغييرات محلية للرفع';
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -9709,7 +9723,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
-          _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
+          _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(err ?? (SyncService.lastResultMessage.isEmpty ? 'تمت المزامنة' : SyncService.lastResultMessage)))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
