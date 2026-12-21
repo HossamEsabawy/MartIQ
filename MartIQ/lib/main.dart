@@ -5694,7 +5694,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     try {
       if (!isValidEmail(email.text)) throw Exception('اكتب بريد صحيح مثل name@example.com');
       if (isSetup) {
-        if (shop.text.trim().isEmpty) throw Exception('اكتب اسم المحل');
+        if (shop.text.trim().isEmpty) throw Exception('اكتب اسم المتجر');
         final pw = pass.text;
         if (passwordHasControlChars(pw)) throw Exception('كلمة المرور تحتوي على حرف غير مسموح');
         if (passwordHasControlChars(confirm.text)) throw Exception('كلمة المرور تحتوي على حرف غير مسموح');
@@ -5877,12 +5877,12 @@ class _AccountFormPageState extends State<AccountFormPage> {
         TextButton(onPressed: (busy || resendLeft > 0) ? null : _resend, child: Text(resendLeft > 0 ? 'إعادة الإرسال بعد $resendLeft ثانية' : 'إعادة إرسال الكود', style: TextStyle(fontSize: 13))),
         TextButton(onPressed: busy ? null : () => setState(() { otpStage = false; recoveryMode = false; error = null; info = null; }), child: Text('رجوع', style: TextStyle(color: muted, fontSize: 13))),
       ]) : Column(children: [
-        TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
-        const SizedBox(height: 10),
         if (isSetup) ...[
-          TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المحل', prefixIcon: Icon(Icons.storefront_outlined))),
+          TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المتجر الخاص بك', prefixIcon: Icon(Icons.storefront_outlined))),
           const SizedBox(height: 10),
         ],
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+        const SizedBox(height: 10),
         TextField(
           controller: pass,
           obscureText: hide,
