@@ -2636,7 +2636,16 @@ Future<void> ensureOrderNumbers(DatabaseExecutor d) async {
 
 /// جداول وأعمدة المخزون على السيرفر: صفوف مرفوضة + علامة «مرفوضة» على البيعة + نوع الحركة.
 Future<void> ensureStockTables(Database d) async {
-  await d.execute('CREATE TABLE IF NOT EXISTS sync_rejects(sync_id TEXT PRIMARY KEY, table_name TEXT, code TEXT, qty REAL, server_code TEXT, server_message TEXT, created_at TEXT NOT NULL)');
+  await d.execute('CREATE TABLE IF NOT EXISTS sync_rejects(sync_id TEXT PRIMARY KEY, table_name TEXT, code TEXT, qty REAL, server_code TEXT, server_message TEXT, created_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1, given_up INTEGER NOT NULL DEFAULT 0)');
+  // نسخ قديمة: نضيف عمودي المحاولات لو مش موجودين
+  try {
+    final rc = await d.rawQuery('PRAGMA table_info(sync_rejects)');
+    final rn = rc.map((c) => '${c['name']}').toSet();
+    if (!rn.contains('attempts')) await d.execute('ALTER TABLE sync_rejects ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1');
+    if (!rn.contains('given_up')) await d.execute('ALTER TABLE sync_rejects ADD COLUMN given_up INTEGER NOT NULL DEFAULT 0');
+  } catch (e) {
+    logIt('MartIQ ensure reject columns: $e');
+  }
   try {
     final cols = await d.rawQuery('PRAGMA table_info(sales)');
     final names = cols.map((c) => '${c['name']}').toSet();
@@ -3292,15 +3301,24 @@ class ShopDb {
   /// أحدث عمليات البيع للسجل.
   /// بيسجل صف ات رفضه السيرفر عشان يفضل معروف وميتعادش.
   Future<void> recordReject({required String table, required Map<String, Object?> row, required String serverCode, required String message}) async {
-    await db.insert('sync_rejects', {
-      'sync_id': '${row['sync_id']}',
-      'table_name': table,
-      'code': '${row['code'] ?? ''}',
-      'qty': numOf(row['qty']),
-      'server_code': serverCode,
-      'server_message': message,
-      'created_at': DateTime.now().toIso8601String(),
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    final syncId = '${row['sync_id']}';
+    // سقف المحاولات: الصف بيتحجز ومعاه عدّاد. بعد ٣ محاولات بيتعلّم «مرفوض نهائيًا»
+    // فمايتعادش تلقائيًا، والدورة بتكمل وتوصل ١٠٠٪ بدل ما تلف على نفس السطر.
+    await db.rawInsert(
+      'INSERT INTO sync_rejects(sync_id, table_name, code, qty, server_code, server_message, created_at, attempts, given_up) '
+      'VALUES(?,?,?,?,?,?,?,1,0) '
+      'ON CONFLICT(sync_id) DO UPDATE SET table_name=excluded.table_name, code=excluded.code, qty=excluded.qty, '
+      'server_code=excluded.server_code, server_message=excluded.server_message, created_at=excluded.created_at, '
+      'attempts = sync_rejects.attempts + 1, '
+      'given_up = CASE WHEN sync_rejects.attempts + 1 >= 3 THEN 1 ELSE 0 END',
+      [syncId, table, '${row['code'] ?? ''}', numOf(row['qty']), serverCode, message, DateTime.now().toIso8601String()],
+    );
+    try {
+      final a = await db.query('sync_rejects', where: 'sync_id = ?', whereArgs: [syncId]);
+      if (a.isNotEmpty && ((a.first['given_up'] as int?) ?? 0) == 1) {
+        logIt('MartIQ sync: row given up after 3 attempts ($table $syncId)');
+      }
+    } catch (_) {}
   }
 
   /// إعادة صف محجوز في sync_rejects لطابور المزامنة تاني — بحالة نظيفة:
@@ -6322,7 +6340,6 @@ class SyncService {
   static String lastResultMessage = '';
   static int _pushedRows = 0;
   static int _pulledRows = 0;
-  static int _chainedRuns = 0;
   /// تقدّم المزامنة الحقيقي (من ٠ لـ١) — محسوب من عدد الصفوف المعلّقة فعلًا.
   static final ValueNotifier<double> progress = ValueNotifier<double>(1);
   /// مزامنة شغالة دلوقتي؟ الكارت بيرسم الدايرة على أساسها.
@@ -6856,11 +6873,6 @@ class SyncService {
       setStep('تصليح المفاتيح');
       try {
         await db.ensureSyncIds().timeout(const Duration(seconds: 30));
-        if (!(prefs.getBool(accountScopedKey('sync_ids_deduped')) ?? false)) {
-          final fixedIds = await dedupeSyncIds(db.db).timeout(const Duration(seconds: 60));
-          await prefs.setBool(accountScopedKey('sync_ids_deduped'), true);
-          if (fixedIds > 0) logIt('MartIQ sync: repaired $fixedIds duplicated sync ids');
-        }
       } catch (e) {
         logIt('MartIQ sync: key repair skipped: $e');
       }
@@ -7009,31 +7021,12 @@ class SyncService {
           prepared.add(row);
           payloads.add(payload);
         }
-        // ٢) إرسال الدفعة كلها في طلب واحد: طلب لكل صف كان بيخلي ٢٠٠٠ صف
-        // يعني ٢٠٠٠ رحلة شبكة. الدفعة الواحدة بتاخد حوالي ثانية ونص.
-        var bulkOk = false;
-        if (payloads.isNotEmpty) {
-          setStep('انتظار الخادم — ${payloads.length} صف');
-          try {
-            if (table == 'products') {
-              await withRetry(() => client.from(table).upsert(payloads, onConflict: 'user_id,code').timeout(const Duration(seconds: 45)));
-            } else {
-              await withRetry(() => client.from(table).upsert(payloads).timeout(const Duration(seconds: 45)));
-            }
-            bulkOk = true;
-          } catch (e) {
-            logIt('MartIQ sync: bulk push $table failed, falling back to row by row: $e');
-          }
-        }
-        if (bulkOk) {
-          for (final r in prepared) { done.add('${r['sync_id']}'); }
-          _progressDone += done.length;
-          _bumpProgress();
-        } else {
-        // ٣) الدفعة فشلت: صف صف عشان نصنّف كل صف ونعرف سببه
+        // الرفع صف صف — نفس مسار النسخة اللي كانت شغالة. الصف المرفوض بيتحجز
+        // في «السطور المرفوضة» وباقي الطابور بيكمل، فسطر واحد ما يوقفش الدورة.
         for (var pi = 0; pi < payloads.length; pi++) {
           final row = prepared[pi];
           final payload = payloads[pi];
+          setStep('رفع ${pi + 1}/${payloads.length}');
           try {
             // الأصناف بتتصادم على (user_id, code): لو الجهاز عنده sync_id مختلف لنفس الكود
             // كانت بترجع 409 وتتعاد كل مزامنة من غير ما تخلص
@@ -7201,7 +7194,6 @@ class SyncService {
           _progressDone++;
           _bumpProgress();
         }
-        }
         await db.markSynced(table, done);
         _pushedRows += done.length;
         _progressDone += done.length;
@@ -7333,15 +7325,9 @@ class SyncService {
           : 'تمت المزامنة، لا توجد تغييرات محلية للرفع';
       // كل لفة بترفع دفعة محدودة لكل جدول: لو الدفعة كانت مليانة يبقى فيه باقي،
       // فبنكمّل لفة تانية بعد لحظتين بدل ما الطابور يستنى الدورة الجاية.
-      if (_pushedRows >= ShopDb.kPushBatch && _chainedRuns < 40) {
-        _chainedRuns++;
-        Future<void>.delayed(const Duration(milliseconds: 300), () { unawaited(syncNow()); });
-      } else {
-        _chainedRuns = 0;
-        _progressTotal = 0;
-        _progressDone = 0;
-        progress.value = 1;
-      }
+      _progressTotal = 0;
+      _progressDone = 0;
+      progress.value = 1;
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -7356,7 +7342,6 @@ class SyncService {
       // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
       startRealtimeWatch();
       startPullTick();
-      AccountStore.instance.recheckInvite();
     }
   }
 }
@@ -8634,6 +8619,38 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
   /// وبعد آخر سطر بيطلع ملخص واحد + مزامنة واحدة.
   int _pendingRetries = 0;
   Timer? _retryTimer;
+  final Set<String> _open = <String>{};
+
+  /// تفاصيل الخطأ زي ما الخادم قالها بالحرف — تفتح بس لما المستخدم يطلبها،
+  /// عشان السبب يبقى معروف من غير ما الشاشة تبقى مليانة نص تقني.
+  Widget _techDetails(Map<String, Object?> r) {
+    final id = '${r['sync_id']}';
+    final code = '${r['server_code'] ?? ''}'.trim();
+    final raw = '${r['server_message'] ?? ''}'.trim();
+    if (code.isEmpty && raw.isEmpty) return const SizedBox.shrink();
+    final open = _open.contains(id);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      TextButton(
+        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+        onPressed: () => setState(() => open ? _open.remove(id) : _open.add(id)),
+        child: Text(open ? 'إخفاء تفاصيل الخطأ' : 'تفاصيل الخطأ', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: muted)),
+      ),
+      if (open)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 2),
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(color: fieldBg, borderRadius: BorderRadius.circular(9), border: Border.all(color: line)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (code.isNotEmpty) Text('كود الخادم: $code', style: TextStyle(fontSize: 11, color: navy, fontWeight: FontWeight.w700)),
+            if (raw.isNotEmpty) Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: SelectableText(raw, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 10.5, height: 1.5, color: muted)),
+            ),
+          ]),
+        ),
+    ]);
+  }
 
   void _queueRetry(int n) {
     if (n <= 0) return;
@@ -8811,6 +8828,17 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
                   ]),
                   const SizedBox(height: 6),
                   Text(_reason(r), style: TextStyle(fontSize: 12.5, height: 1.5, color: navy, fontWeight: FontWeight.w600)),
+                  if (((r['attempts'] as int?) ?? 1) > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        ((r['given_up'] as int?) ?? 0) == 1
+                            ? 'مرفوض نهائيًا بعد ٣ محاولات — راجعه أو احذفه من القائمة'
+                            : 'المحاولة ${r['attempts']} من ٣',
+                        style: TextStyle(fontSize: 11, color: danger, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  _techDetails(r),
                   const SizedBox(height: 8),
                   Row(children: [
                     TextButton.icon(
