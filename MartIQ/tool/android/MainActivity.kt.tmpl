@@ -81,11 +81,11 @@ class MainActivity : FlutterActivity() {
 
     /// FLAG_SECURE وقت القفل بس، عشان صاحب الجهاز يقدر يصوّر الشاشة وهو شغال عادي.
     private fun setSecure(on: Boolean) {
-        if (on == secure) return
-        secure = on
-        if (on) {
-            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
+        // مؤقتًا بطلب من صاحب التطبيق: تصوير الشاشة مسموح لحد ما نخلص المشاكل الحالية.
+        // الفلاج بيتشال دايمًا ومش بيتحط — رجّع السطرين المعلّقين عشان الحماية ترجع.
+        // if (on) { window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE) }
+        if (secure || on) {
+            secure = false
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }

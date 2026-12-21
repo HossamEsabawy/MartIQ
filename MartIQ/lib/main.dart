@@ -692,6 +692,8 @@ class PinLock {
   bool everSet = false;
   /// العلامة موجودة والنسخة مش موجودة: مفيش دخول قبل تأكيد السيرفر.
   bool needsServerConfirm = false;
+  /// السيرفر رد علينا برد واضح عن رمز القفل؟ (بيتحكم في إعادة السؤال وفي إنشاء رمز جديد)
+  bool serverAnswered = false;
   /// رسالة فوق الرمز لما القفل يتغيّر من جهاز تاني.
   String lockNotice = '';
   /// ساعة مونوتونيك: الوقت اللي فات بيتقاس بالساعة دي، مش بساعة الجهاز.
@@ -900,6 +902,7 @@ class PinLock {
     try {
       final res = await Supabase.instance.client.rpc('app_lock_get').timeout(const Duration(seconds: 12));
       if (res is! Map) return false;
+      serverAnswered = true;
       final serverHas = res['has_pin'] == true;
       final serverVersion = (res['version'] is num) ? (res['version'] as num).toInt() : 0;
       if (!serverHas) {
@@ -1490,7 +1493,15 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   Future<void> _toggle(bool on) async {
     if (on == lockOn) return;
     // السويتش مجرد اختيار: بيشغّل الحقول ويخفّي التعتيم، ومش بيفتح أي شاشة ولا نافذة.
-    if (on) { setState(() { lockOn = true; error = ''; }); return; }
+    if (on) {
+      // مينفعش نعمل رمز جديد وإحنا مش متأكدين إن مفيش رمز قديم على الحساب
+      if (!PinLock.instance.serverAnswered) {
+        setState(() => error = 'تعذر التحقق من رمز القفل، تحقق من الاتصال وأعد المحاولة');
+        return;
+      }
+      setState(() { lockOn = true; error = ''; });
+      return;
+    }
     // مفيش رمز محفوظ أصلاً؟ يتطفي على طول من غير كلمة مرور.
     if (!PinLock.instance.hasPin) { setState(() { lockOn = false; error = ''; }); return; }
     final pwText = await _askPassword();
@@ -1523,6 +1534,11 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   }
 
   Future<void> _save() async {
+    // مفيش رد واضح من السيرفر؟ مينفعش نعمل رمز — ممكن يكون فيه رمز قديم على الحساب
+    if (!PinLock.instance.serverAnswered) {
+      setState(() => error = 'تعذر التحقق من رمز القفل، تحقق من الاتصال وأعد المحاولة');
+      return;
+    }
     // مفيش رمز قبل كده؟ مفيش «رمز حالي» نتأكد منه — أول رمز بيتعمل هنا.
     final had = PinLock.instance.hasPin;
     final a = cur.text.trim(), b = next.text.trim(), c = confirm.text.trim();
@@ -5664,7 +5680,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       _pinSync?.cancel();
       // كل دقيقة: جهاز كان أوفلاين وقت التغيير بيقفل ويطلب الرمز الجديد أول ما يرجع أونلاين.
       _pinSync = Timer.periodic(const Duration(seconds: 60), (_) {
-        if (!mounted || !AccountStore.instance.signedIn || !PinLock.instance.hasPin) return;
+        if (!mounted || !AccountStore.instance.signedIn) return;
+        // لو السيرفر رد وقال مفيش رمز، خلاص مفيش داعي نسأل تاني. غير كده بنسأل
+        // حتى لو محليًا مفيش رمز — دي الحالة اللي بتيجي بعد مسح بيانات التطبيق.
+        if (PinLock.instance.serverAnswered && !PinLock.instance.hasPin) return;
         PinLock.instance.refreshFromServer().then((changed) {
           if (changed && mounted) AccountStore.instance.bumpRevision();
         });
@@ -5738,10 +5757,9 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     // بس على دخول جديد، مش على تبديل قاعدة البيانات في نص الجلسة.
     if (fromLogin) {
       await PinLock.instance.loadLocal();
+      // لازم نستنى رد السيرفر قبل عرض البيانات: لو الحساب عليه رمز، الشاشة تقفله بالرمز القديم.
+      await PinLock.instance.refreshFromServer();
       if (PinLock.instance.hasPin) PinLock.instance.lockNow();
-      PinLock.instance.refreshFromServer().then((changed) {
-        if (changed) AccountStore.instance.bumpRevision();
-      });
     }
     AccountStore.instance.bumpRevision();
     if (mounted) setState(() => checking = false);
@@ -6029,7 +6047,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
           TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المتجر الخاص بك', prefixIcon: Icon(Icons.storefront_outlined))),
           const SizedBox(height: 10),
         ],
-        TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني', prefixIcon: Icon(Icons.alternate_email))),
         const SizedBox(height: 10),
         TextField(
           controller: pass,
@@ -6141,7 +6159,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
       Text('استعادة كلمة المرور', style: TextStyle(color: muted)),
       const SizedBox(height: 18),
       Card(elevation: 0, color: card, child: Padding(padding: const EdgeInsets.fromLTRB(18, 22, 18, 14), child: Column(children: [
-        TextField(controller: email, enabled: !busy && !codeSent, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+        TextField(controller: email, enabled: !busy && !codeSent, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني', prefixIcon: Icon(Icons.alternate_email))),
         const SizedBox(height: 12),
         if (codeSent) ...[
           TextField(controller: code, scrollPadding: const EdgeInsets.only(bottom: 170), keyboardType: TextInputType.number, textAlign: TextAlign.center, maxLength: 6, enabled: !busy, style: TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.bold, color: navy), decoration: InputDecoration(labelText: 'الكود', counterText: '', hintText: '______')),
@@ -9194,6 +9212,33 @@ const Color kConfirmFill = Color(0xFF2C4A64);
 // قاعدة الشرائح/التابات: غير المحدد بدون إطار، والمحدد لون واحد #2C4A64
 const Color kChipSelected = Color(0xFF2C4A64);
 
+/// دايرة تقدّم المزامنة: حلقة خارجية بالنسبة الحقيقية، وحلقة صغيرة بتلف جواها، والنسبة في النص.
+class SyncProgressRing extends StatelessWidget {
+  const SyncProgressRing({super.key, this.size = 34});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+    valueListenable: SyncService.progress,
+    builder: (_, p, __) {
+      final pct = (p * 100).clamp(0, 100).round();
+      return SizedBox(
+        width: size,
+        height: size,
+        child: Stack(alignment: Alignment.center, children: [
+          SizedBox(
+            width: size,
+            height: size,
+            child: CircularProgressIndicator(value: p, strokeWidth: 3, backgroundColor: line, color: brandFill),
+          ),
+          SizedBox(width: size * 0.56, height: size * 0.56, child: CircularProgressIndicator(strokeWidth: 1.6, color: sage)),
+          Text('$pct%', style: TextStyle(fontSize: size * 0.26, fontWeight: FontWeight.w800, color: navy)),
+        ]),
+      );
+    },
+  );
+}
+
 class HomePage extends StatefulWidget { final Future<void> Function()? onSignOut; const HomePage({super.key, this.onSignOut}); @override State<HomePage> createState() => _HomePageState(); }
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int tab = 0;
@@ -9789,7 +9834,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
-          _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(err ?? (SyncService.lastResultMessage.isEmpty ? 'تمت المزامنة' : SyncService.lastResultMessage)))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
+          ValueListenableBuilder<bool>(
+            valueListenable: SyncService.isRunning,
+            builder: (_, syncing, __) => _sideCard(
+              Icons.sync,
+              syncing ? 'جاري المزامنة' : 'مزامنة الآن',
+              () async {
+                Navigator.pop(context);
+                final err = await SyncService.syncNow();
+                if (!mounted) return;
+                setState(() {});
+                final msg = err ?? (SyncService.lastResultMessage.isEmpty ? 'تمت المزامنة' : SyncService.lastResultMessage);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(msg)));
+                if (err != null) _showSyncError();
+              },
+              subtitle: syncing
+                  ? (SyncService.lastResultMessage.isEmpty ? 'بترفع التغييرات المحلية…' : SyncService.lastResultMessage)
+                  : (SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
+              trailing: syncing ? const SyncProgressRing() : null,
+            ),
+          ),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
