@@ -9405,6 +9405,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
     // فحص التحديث في الخلفية بعد أول رسم: ما بيوقفش فتح التطبيق ولا بيستنى الشبكة
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdate());
+    // مزامنة في الخلفية خلصت: نقول للمستخدم «تمت المزامنة» من غير ما نعطّله
+    SyncService.isRunning.addListener(_onSyncRunningChanged);
+  }
+
+  bool _tapSync = false;
+  bool _wasSyncing = false;
+
+  /// لما مزامنة (مش من ضغطة المستخدم) توصل ١٠٠٪: رسالة قصيرة، والتطبيق شغال عادي.
+  void _onSyncRunningChanged() {
+    final running = SyncService.isRunning.value;
+    if (running) { _wasSyncing = true; return; }
+    if (!_wasSyncing) return;
+    _wasSyncing = false;
+    if (_tapSync || !mounted) return;
+    if (SyncService.progress.value < 0.999) return;
+    final msg = SyncService.lastResultMessage;
+    if (msg.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(msg)));
   }
 
   AppReleaseInfo? _update;
@@ -9421,6 +9439,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   @override void dispose() {
     _netTimer?.cancel();
     appThemeMode.removeListener(_onThemeMode);
+    SyncService.isRunning.removeListener(_onSyncRunningChanged);
     _swipeAnim.dispose();
     _drag.dispose();
     _peekScroll.dispose();
@@ -9841,7 +9860,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
               syncing ? 'جاري المزامنة' : 'مزامنة الآن',
               () async {
                 Navigator.pop(context);
+                _tapSync = true;
                 final err = await SyncService.syncNow();
+                _tapSync = false;
                 if (!mounted) return;
                 setState(() {});
                 final msg = err ?? (SyncService.lastResultMessage.isEmpty ? 'تمت المزامنة' : SyncService.lastResultMessage);
