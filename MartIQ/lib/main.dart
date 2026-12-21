@@ -6794,6 +6794,13 @@ class SyncService {
   /// وقت آخر مزامنة نجحت — بيتستخدم لفاصل مزامنة الرجوع من الخلفية.
   static DateTime? lastSuccessAt;
 
+  /// الخطوة الحالية في المزامنة — بتظهر تحت النسبة، فأي وقفة تبان من الشاشة
+  /// من غير تخمين: «تصليح المفاتيح»، «انتظار الخادم — ٢٠٠ صف»، «سحب الجديد»...
+  static final ValueNotifier<String> step = ValueNotifier<String>('');
+  static DateTime _stepAt = DateTime.now();
+  static void setStep(String s) { step.value = s; _stepAt = DateTime.now(); }
+  static int get stepSeconds => DateTime.now().difference(_stepAt).inSeconds;
+
   static Future<String?> syncNow() async {
     if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، يرجى المحاولة بعد قليل'; return null; }
     if (running) {
@@ -6830,7 +6837,8 @@ class SyncService {
       final db = ShopDb.instance;
       // النسبة الأول قبل أي تصليح: الشريط بيتحرك على طول بدل ما يفضل على صفر
       // طول ما التمريرة التحضيرية شغالة.
-      final pendingNow = await pendingCount();
+      setStep('فحص الطابور');
+      final pendingNow = await pendingCount().timeout(const Duration(seconds: 20), onTimeout: () => 0);
       if (pendingNow <= 0) {
         _progressTotal = 0;
         _progressDone = 0;
@@ -6845,11 +6853,16 @@ class SyncService {
       // تصليح المفاتيح مرة واحدة لكل حساب: الصفوف الجديدة بتاخد مفتاح وقت الإضافة،
       // والاستعادة بتولّد لكل صف مفتاح، فمفيش داعي نمسح الجداول كل لفة.
       // الناقص بيتعبّى كل لفة بس بفهرس على sync_id (رخيص جدًا)، والمكرر مرة واحدة بس.
-      await db.ensureSyncIds();
-      if (!(prefs.getBool(accountScopedKey('sync_ids_deduped')) ?? false)) {
-        final fixedIds = await dedupeSyncIds(db.db);
-        await prefs.setBool(accountScopedKey('sync_ids_deduped'), true);
-        if (fixedIds > 0) logIt('MartIQ sync: repaired $fixedIds duplicated sync ids');
+      setStep('تصليح المفاتيح');
+      try {
+        await db.ensureSyncIds().timeout(const Duration(seconds: 30));
+        if (!(prefs.getBool(accountScopedKey('sync_ids_deduped')) ?? false)) {
+          final fixedIds = await dedupeSyncIds(db.db).timeout(const Duration(seconds: 60));
+          await prefs.setBool(accountScopedKey('sync_ids_deduped'), true);
+          if (fixedIds > 0) logIt('MartIQ sync: repaired $fixedIds duplicated sync ids');
+        }
+      } catch (e) {
+        logIt('MartIQ sync: key repair skipped: $e');
       }
       final client = Supabase.instance.client;
 
@@ -6857,6 +6870,7 @@ class SyncService {
       var sessionGone = false;
       var accessGone = false;
       for (final table in ShopDb.syncTables) {
+        setStep('قراءة المحلي');
         final done = <String>[];
         var retried = false;
         var rows = <Map<String, Object?>>[];
@@ -6999,6 +7013,7 @@ class SyncService {
         // يعني ٢٠٠٠ رحلة شبكة. الدفعة الواحدة بتاخد حوالي ثانية ونص.
         var bulkOk = false;
         if (payloads.isNotEmpty) {
+          setStep('انتظار الخادم — ${payloads.length} صف');
           try {
             if (table == 'products') {
               await withRetry(() => client.from(table).upsert(payloads, onConflict: 'user_id,code').timeout(const Duration(seconds: 45)));
@@ -7012,6 +7027,8 @@ class SyncService {
         }
         if (bulkOk) {
           for (final r in prepared) { done.add('${r['sync_id']}'); }
+          _progressDone += done.length;
+          _bumpProgress();
         } else {
         // ٣) الدفعة فشلت: صف صف عشان نصنّف كل صف ونعرف سببه
         for (var pi = 0; pi < payloads.length; pi++) {
@@ -7180,6 +7197,9 @@ class SyncService {
             }
           }
           done.add('${row['sync_id']}');
+          // النسبة بتتحدث مع كل صف في المسار الاحتياطي بدل ما تفضل على صفر
+          _progressDone++;
+          _bumpProgress();
         }
         }
         await db.markSynced(table, done);
@@ -7254,6 +7274,7 @@ class SyncService {
           logIt('MartIQ pull: local db is empty, doing a full pull');
         }
       }
+      setStep('سحب الجديد من الخادم');
       await _pullAllTables(client, db, prefs, full: needFull, failed: failed);
       if (failed.isEmpty) {
         if (needFull) {
@@ -7331,6 +7352,7 @@ class SyncService {
       running = false;
       _runStartedAt = null;
       isRunning.value = false;
+      setStep('');
       // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
       startRealtimeWatch();
       startPullTick();
@@ -9545,11 +9567,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _loadNotifications();
     // النت بيرجع في أي وقت: بنأعد المحاولة من غير ما نقفل التطبيق
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
+    // زمن الخطوة الحالية في المزامنة بيتحدث كل ثانية عشان أي وقفة تبان
+    _syncTick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && SyncService.isRunning.value) setState(() {});
+    });
     // فحص التحديث في الخلفية بعد أول رسم: ما بيوقفش فتح التطبيق ولا بيستنى الشبكة
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdate());
   }
 
+  Timer? _syncTick;
   bool _tapSync = false;
+
+  /// نص الخطوة الحالية في المزامنة: «انتظار الخادم — ٢٠٠ صف · ١٢ ث»
+  String _syncStepText() {
+    final st = SyncService.step.value;
+    if (st.isEmpty) return 'جارٍ رفع التغييرات المحلية…';
+    final sec = SyncService.stepSeconds;
+    return sec >= 2 ? '$st · $sec ث' : st;
+  }
 
   /// مزامنة من ضغطة المستخدم: مفيش أي إشعار نجاح — الحالة بتظهر في الدايرة.
   /// الخطأ بس هو اللي بيفتح نافذة التفاصيل.
@@ -9576,6 +9611,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
 
   @override void dispose() {
     _netTimer?.cancel();
+    _syncTick?.cancel();
     appThemeMode.removeListener(_onThemeMode);
     _swipeAnim.dispose();
     _drag.dispose();
@@ -10016,7 +10052,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
                 syncing ? 'جارٍ المزامنة' : 'مزامنة الآن',
                 () => _startSync(popFirst: true),
                 // نص الحالة للخطأ بس. النجاح مفيش له أي نص — الحالة كلها في الدايرة.
-                subtitle: err ? 'لم تكتمل المزامنة، اضغط للمحاولة مرة أخرى' : (syncing ? 'جارٍ رفع التغييرات المحلية…' : null),
+                subtitle: err ? 'لم تكتمل المزامنة، اضغط للمحاولة مرة أخرى' : (syncing ? _syncStepText() : null),
                 tint: err ? danger : null,
                 trailing: SyncStatusButton(onTap: () => _startSync(popFirst: true)),
               );
