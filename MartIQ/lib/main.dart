@@ -2789,27 +2789,41 @@ Future<Map<String, Object?>> saleReturnRows(Database db, {required String code, 
 
 /// بتدي sync_id لكل صف لسه من غير واحد، بمفتاح الجدول الصح
 Future<void> backfillSyncIds(Database db) async {
-  for (final t in kSyncTables) {
-    final key = kSyncKeyColumn[t] ?? 'id';
-    // ١) الفاضي أو الناقص: كل صف بياخد مفتاح جديد
-    final rows = await db.query(t, columns: [key], where: "sync_id IS NULL OR sync_id = ''");
-    for (final r in rows) {
-      await db.update(t, {'sync_id': newUuid()}, where: "(sync_id IS NULL OR sync_id = '') AND $key = ?", whereArgs: [r[key]]);
-    }
-    // ٢) المكرر: صفوف كتير بنفس المفتاح بتخلي السيرفر يرفض الدفعة كلها
-    // (duplicate key on products_pkey) فمفيش صف واحد بيترفع. بنسيب الأول
-    // وبنولّد مفتاح جديد للباقي.
-    final dupes = await db.rawQuery(
-        "SELECT sync_id FROM $t WHERE sync_id IS NOT NULL AND sync_id <> '' GROUP BY sync_id HAVING COUNT(*) > 1");
-    for (final d in dupes) {
-      final sid = '${d['sync_id']}';
-      final same = await db.query(t, columns: [key], where: 'sync_id = ?', whereArgs: [sid], orderBy: '$key ASC');
-      for (var i = 1; i < same.length; i++) {
-        await db.update(t, {'sync_id': newUuid(), 'dirty': 1},
-            where: 'sync_id = ? AND $key = ?', whereArgs: [sid, same[i][key]]);
+  // معاملة واحدة: ٢٠٠٠ تحديث منفصلين كانوا بياخدوا ثواني طويلة على الهاتف
+  // وبيخلّوا المزامنة تفضل على صفر من غير ما تبدأ رفع.
+  await db.transaction((txn) async {
+    for (final t in kSyncTables) {
+      final key = kSyncKeyColumn[t] ?? 'id';
+      final rows = await txn.query(t, columns: [key], where: "sync_id IS NULL OR sync_id = ''");
+      for (final r in rows) {
+        await txn.update(t, {'sync_id': newUuid()}, where: "(sync_id IS NULL OR sync_id = '') AND $key = ?", whereArgs: [r[key]]);
       }
     }
-  }
+  });
+}
+
+/// تصليح مفاتيح الصفوف المكررة: صفين بنفس sync_id بيخلّوا السيرفر يرفض الدفعة كلها
+/// (duplicate key on the primary key) فمفيش صف بيترفع. بيتنفذ مرة واحدة لكل حساب
+/// في معاملة واحدة، وبعد كده العلامة في التفضيلات بتمنع تكراره كل لفة.
+Future<int> dedupeSyncIds(Database db) async {
+  var fixed = 0;
+  await db.transaction((txn) async {
+    for (final t in kSyncTables) {
+      final key = kSyncKeyColumn[t] ?? 'id';
+      final dupes = await txn.rawQuery(
+          "SELECT sync_id FROM $t WHERE sync_id IS NOT NULL AND sync_id <> '' GROUP BY sync_id HAVING COUNT(*) > 1");
+      for (final d in dupes) {
+        final sid = '${d['sync_id']}';
+        final same = await txn.query(t, columns: [key], where: 'sync_id = ?', whereArgs: [sid], orderBy: '$key ASC');
+        for (var i = 1; i < same.length; i++) {
+          await txn.update(t, {'sync_id': newUuid(), 'dirty': 1},
+              where: 'sync_id = ? AND $key = ?', whereArgs: [sid, same[i][key]]);
+          fixed++;
+        }
+      }
+    }
+  });
+  return fixed;
 }
 
 final RegExp kEmailPattern = RegExp(r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$');
@@ -6804,9 +6818,8 @@ class SyncService {
     _pulledRows = 0;
     try {
       final db = ShopDb.instance;
-      await db.ensureSyncIds();
-      // النسبة تراكمية: بتتحسب من المعلّق فعليًا (الإجمالي − المعلّق)، ومبتنزلش
-      // حتى لو اللفة اللي فاتت فشلت أو ما سلسلتش.
+      // النسبة الأول قبل أي تصليح: الشريط بيتحرك على طول بدل ما يفضل على صفر
+      // طول ما التمريرة التحضيرية شغالة.
       final pendingNow = await pendingCount();
       if (pendingNow <= 0) {
         _progressTotal = 0;
@@ -6819,6 +6832,13 @@ class SyncService {
         _bumpProgress();
       }
       final prefs = await SharedPreferences.getInstance();
+      // تصليح المفاتيح الناقصة دايمًا (رخيص)، والمكررة مرة واحدة لكل حساب.
+      await db.ensureSyncIds();
+      if (!(prefs.getBool(accountScopedKey('sync_ids_deduped')) ?? false)) {
+        final fixedIds = await dedupeSyncIds(db.db);
+        await prefs.setBool(accountScopedKey('sync_ids_deduped'), true);
+        if (fixedIds > 0) logIt('MartIQ sync: repaired $fixedIds duplicated sync ids');
+      }
       final client = Supabase.instance.client;
 
       final failed = <String>[];
