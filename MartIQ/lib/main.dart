@@ -5769,16 +5769,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     // الدخول زي القفل: الحساب اللي معاه رمز بيتسأل عنه قبل أي محتوى.
     // بس على دخول جديد، مش على تبديل قاعدة البيانات في نص الجلسة.
     if (fromLogin) {
-      // حالة القفل من الجهاز فورًا: البيانات المحلية تظهر على طول من غير انتظار السيرفر.
       await PinLock.instance.loadLocal();
+      // لازم نستنى رد السيرفر قبل عرض البيانات: لو الحساب عليه رمز، الشاشة تقفله بالرمز القديم.
+      await PinLock.instance.refreshFromServer();
       if (PinLock.instance.hasPin) PinLock.instance.lockNow();
-      // والسيرفر بيتسأل في الخلفية: لو فيه رمز والجهاز مالوش نسخة محلية، أو الرمز
-      // اتغير من جهاز تاني، بنقفل الشاشة في اللحظة دي.
-      unawaited(PinLock.instance.refreshFromServer().then((changed) {
-        if (!changed) return;
-        if (PinLock.instance.hasPin) PinLock.instance.lockNow();
-        AccountStore.instance.bumpRevision();
-      }));
     }
     AccountStore.instance.bumpRevision();
     if (mounted) setState(() => checking = false);
@@ -7429,8 +7423,7 @@ String? _adminLastCachedAt;
 
 class _AdminPageState extends State<AdminPage> {
   List<Map<String, dynamic>> rows = [];
-  /// كود التفعيل لكل حساب، مربوط بـuser_id — مش بالبريد (البريد ممكن يتكرر بعد حذف حساب)
-  Map<String, Map<String, dynamic>> inviteByUid = {};
+  Map<String, Map<String, dynamic>> inviteByEmail = {};
   bool loading = true;
   String? error;
   final search = TextEditingController();
@@ -7454,7 +7447,7 @@ class _AdminPageState extends State<AdminPage> {
       cachedAt = null;
       loading = false;
       newCode = widget.previewCode ?? '';
-      if (widget.previewInvites != null) inviteByUid = Map<String, Map<String, dynamic>>.from(widget.previewInvites!);
+      if (widget.previewInvites != null) inviteByEmail = Map<String, Map<String, dynamic>>.from(widget.previewInvites!);
       return; // لقطة أو اختبار: مفيش تحميل من الشبكة
     }
     rows = List<Map<String, dynamic>>.from(_adminLastRows);
@@ -7524,8 +7517,7 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
-  /// كود التفعيل اللي كل حساب استخدمه، مربوط بـuser_id بتاع الحساب.
-  /// الربط بالبريد كان بيخلط حساب جديد بحساب قديم بنفس البريد اتشال.
+  /// كود التفعيل اللي كل حساب استخدمه، مربوط بالبريد الإلكتروني.
   Future<void> _loadInvites() async {
     try {
       final res = await Supabase.instance.client.rpc('list_invites').timeout(const Duration(seconds: 20));
@@ -7533,31 +7525,18 @@ class _AdminPageState extends State<AdminPage> {
       if (res is List) {
         for (final e in res) {
           final m = Map<String, dynamic>.from(e as Map);
-          final reds = m['redemptions'];
-          if (reds is! List) continue;
-          for (final rr in reds) {
-            if (rr is! Map) continue;
-            final uid = '${rr['user_id'] ?? ''}'.trim();
-            if (uid.isEmpty) continue;
-            final live = rr['superseded_at'] == null;
-            final at = DateTime.tryParse('${rr['redeemed_at'] ?? ''}') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final row = Map<String, dynamic>.from(m);
-            row['used_at'] = rr['redeemed_at'];
-            row['used_email'] = rr['email'];
-            row['signup_email'] = rr['signup_email'];
-            row['live'] = live;
-            row['at'] = at.toIso8601String();
-            final cur = map[uid];
-            final curLive = cur?['live'] == true;
-            final curAt = DateTime.tryParse('${cur?['at'] ?? ''}') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            // الكود الحالي (اللي ما اتلغاش) بيكسب دايمًا، وبعده الأحدث
-            if (cur == null || (live && !curLive) || (live == curLive && at.isAfter(curAt))) map[uid] = row;
+          for (final k in ['used_email', 'signup_email']) {
+            final em = '${m[k] ?? ''}'.trim().toLowerCase();
+            if (em.isEmpty) continue;
+            final cur = map[em];
+            // الأحدث هو الكود الحالي للحساب، والقديم بيبقى ملغي على السيرفر
+            if (cur == null || _inviteStamp(m).isAfter(_inviteStamp(cur))) map[em] = m;
           }
         }
       }
-      if (mounted) setState(() => inviteByUid = map);
+      if (mounted) setState(() => inviteByEmail = map);
     } catch (e) {
-      logIt('MartIQ invites by user: $e');
+      logIt('MartIQ invites by email: $e');
     }
   }
 
@@ -7587,7 +7566,7 @@ class _AdminPageState extends State<AdminPage> {
 
   /// حالة كود التفعيل بتاع حساب: unused / used / revoked / expired
   String _inviteRawState(Map<String, dynamic> r) {
-    final inv = inviteByUid['${r['user_id']}'];
+    final inv = inviteByEmail['${r['username']}'.trim().toLowerCase()];
     return '${inv?['state'] ?? ''}'.trim().toLowerCase();
   }
 
@@ -7607,7 +7586,7 @@ class _AdminPageState extends State<AdminPage> {
     if (filter == 'frozen') list = list.where((r) => isFrozen(r)).toList();
     // «كود تفعيل منتهي»: نفس قاعدة الـ٣٠ يوم اللي في صفحة الحساب
     if (filter == 'expired') list = list.where((r) {
-      final inv = inviteByUid['${r['user_id']}'];
+      final inv = inviteByEmail['${r['username']}'.trim().toLowerCase()];
       return _inviteRawState(r) == 'expired' || inviteExpiredByDate(inv);
     }).toList();
     list.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
@@ -7663,7 +7642,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _openDetail(Map<String, dynamic> r) async {
-    final inv = inviteByUid['${r['user_id']}'];
+    final inv = inviteByEmail['${r['username']}'.trim().toLowerCase()];
     final changed = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => AdminAccountPage(account: r, isMe: isMe(r), inviteCode: '${inv?['code'] ?? ''}', inviteState: _inviteState(inv))));
     await _loadInvites(); // حالة الأكواد بتتحدث لما نرجع من الحساب
     if (changed == true && mounted) {
@@ -8002,41 +7981,23 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
     try {
       final res = await Supabase.instance.client.rpc('list_invites').timeout(const Duration(seconds: 20));
       if (res is! List) return;
-      // الربط بـuser_id: حساب جديد بنفس بريد حساب قديم اتشال ما يورثش كود القديم
-      final uid = '${r['user_id'] ?? ''}'.trim();
-      if (uid.isEmpty) return;
-      Map<String, dynamic>? best;
-      var bestLive = false;
-      var bestAt = DateTime.fromMillisecondsSinceEpoch(0);
+      final email = '${r['username']}'.trim().toLowerCase();
+      if (email.isEmpty) return;
       for (final e in res) {
         final m = Map<String, dynamic>.from(e as Map);
-        final reds = m['redemptions'];
-        if (reds is! List) continue;
-        for (final rr in reds) {
-          if (rr is! Map) continue;
-          if ('${rr['user_id'] ?? ''}'.trim() != uid) continue;
-          final live = rr['superseded_at'] == null;
-          final at = DateTime.tryParse('${rr['redeemed_at'] ?? ''}') ?? DateTime.fromMillisecondsSinceEpoch(0);
-          if (best != null && (bestLive && !live)) continue;
-          if (best != null && (live == bestLive) && !at.isAfter(bestAt)) continue;
-          final row = Map<String, dynamic>.from(m);
-          row['used_at'] = rr['redeemed_at'];
-          row['used_email'] = rr['email'];
-          row['signup_email'] = rr['signup_email'];
-          best = row;
-          bestLive = live;
-          bestAt = at;
+        final used = '${m['used_email'] ?? ''}'.trim().toLowerCase();
+        final signup = '${m['signup_email'] ?? ''}'.trim().toLowerCase();
+        if (used == email || signup == email) {
+          if (mounted) setState(() {
+            inviteCode = '${m['code'] ?? ''}'.trim();
+            inviteState = _inviteStateOf(m);
+            _inviteRow = m;
+            final at = inviteUsedAt(m);
+            _inviteUsedDay = at == null ? '-' : DateFormat('yyyy/MM/dd').format(at);
+          });
+          return;
         }
       }
-      final m = best;
-      if (m == null) return;
-      if (mounted) setState(() {
-        inviteCode = '${m['code'] ?? ''}'.trim();
-        inviteState = _inviteStateOf(m);
-        _inviteRow = m;
-        final at = inviteUsedAt(m);
-        _inviteUsedDay = at == null ? '-' : DateFormat('yyyy/MM/dd').format(at);
-      });
     } catch (e) {
       logIt('MartIQ account invite: $e');
     }
