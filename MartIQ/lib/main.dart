@@ -6237,6 +6237,7 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
 }
 
 class SyncService {
+  static DateTime? _runStartedAt;
   static bool running = false;
   /// بيتفعّل أثناء «حذف جميع بيانات الحساب» عشان المزامنة ما ترفعش البيانات تاني
   /// في نص الحذف ولا بعده. أي مزامنة أو سحب بيتجاهل نفسه وهو مفعّل.
@@ -6619,7 +6620,7 @@ class SyncService {
         // التكرار الناتج مش مشكلة — تطبيق الصف عندنا idempotent.
         var q = client.from(table).select();
         if (!full) q = q.gte('updated_at', from);
-        data = await q.order('updated_at', ascending: true).range(offset, offset + 499);
+        data = await q.order('updated_at', ascending: true).range(offset, offset + 499).timeout(const Duration(seconds: 30));
       } catch (e) {
         logIt('MartIQ pull $table failed: $e');
         if (isAccessGateError(e)) { await AccountStore.instance.blockForInviteAccess(); }
@@ -6684,7 +6685,15 @@ class SyncService {
 
   static Future<String?> syncNow() async {
     if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، حاول بعد لحظات'; return null; }
-    if (running) { lastResultMessage = 'المزامنة شغالة بالفعل'; return null; }
+    if (running) {
+      // حماية من لفة عالقة: لو اللفة الحالية عدّت دقيقتين من غير ما تخلص، بنعتبرها ماتت ونبدأ من جديد.
+      final started = _runStartedAt;
+      final stale = started == null || DateTime.now().difference(started) > const Duration(minutes: 2);
+      if (!stale) { lastResultMessage = 'المزامنة شغالة بالفعل'; return null; }
+      logIt('MartIQ sync: stale run detected, starting a fresh one');
+      running = false;
+      _runStartedAt = null;
+    }
     if (!cloudReady) return 'بانتظار الاتصال بالإنترنت';
     final auth = Supabase.instance.client.auth;
     final user = auth.currentUser;
@@ -6700,6 +6709,7 @@ class SyncService {
       if (ShopDb.instance.ownerKey != sessionKey) return 'تحتاج إلى تسجيل الدخول مرة أخرى';
     }
     running = true;
+    _runStartedAt = DateTime.now();
     lastErrorDetail = '';
     lastResultMessage = '';
     _pushedRows = 0;
@@ -6850,9 +6860,9 @@ class SyncService {
             // الأصناف بتتصادم على (user_id, code): لو الجهاز عنده sync_id مختلف لنفس الكود
             // كانت بترجع 409 وتتعاد كل مزامنة من غير ما تخلص
             if (table == 'products') {
-              await withRetry(() => client.from(table).upsert(payload, onConflict: 'user_id,code'));
+              await withRetry(() => client.from(table).upsert(payload, onConflict: 'user_id,code').timeout(const Duration(seconds: 25)));
             } else {
-              await withRetry(() => client.from(table).upsert(payload));
+              await withRetry(() => client.from(table).upsert(payload).timeout(const Duration(seconds: 25)));
             }
           } catch (e) {
             // 409 / 23505: الصف موجود على السيرفر بنفس local_id، يعني العملية نجحت قبل كده
@@ -7127,6 +7137,7 @@ class SyncService {
       return 'لم تتم المزامنة. ${friendlyError(e)}';
     } finally {
       running = false;
+      _runStartedAt = null;
       // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
       startRealtimeWatch();
       startPullTick();
