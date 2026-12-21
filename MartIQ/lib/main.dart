@@ -2791,9 +2791,23 @@ Future<Map<String, Object?>> saleReturnRows(Database db, {required String code, 
 Future<void> backfillSyncIds(Database db) async {
   for (final t in kSyncTables) {
     final key = kSyncKeyColumn[t] ?? 'id';
-    final rows = await db.query(t, columns: [key], where: 'sync_id IS NULL');
+    // ١) الفاضي أو الناقص: كل صف بياخد مفتاح جديد
+    final rows = await db.query(t, columns: [key], where: "sync_id IS NULL OR sync_id = ''");
     for (final r in rows) {
-      await db.update(t, {'sync_id': newUuid()}, where: 'sync_id IS NULL AND $key = ?', whereArgs: [r[key]]);
+      await db.update(t, {'sync_id': newUuid()}, where: "(sync_id IS NULL OR sync_id = '') AND $key = ?", whereArgs: [r[key]]);
+    }
+    // ٢) المكرر: صفوف كتير بنفس المفتاح بتخلي السيرفر يرفض الدفعة كلها
+    // (duplicate key on products_pkey) فمفيش صف واحد بيترفع. بنسيب الأول
+    // وبنولّد مفتاح جديد للباقي.
+    final dupes = await db.rawQuery(
+        "SELECT sync_id FROM $t WHERE sync_id IS NOT NULL AND sync_id <> '' GROUP BY sync_id HAVING COUNT(*) > 1");
+    for (final d in dupes) {
+      final sid = '${d['sync_id']}';
+      final same = await db.query(t, columns: [key], where: 'sync_id = ?', whereArgs: [sid], orderBy: '$key ASC');
+      for (var i = 1; i < same.length; i++) {
+        await db.update(t, {'sync_id': newUuid(), 'dirty': 1},
+            where: 'sync_id = ? AND $key = ?', whereArgs: [sid, same[i][key]]);
+      }
     }
   }
 }
@@ -6416,18 +6430,24 @@ class SyncService {
   /// رسالة الرفض اللي بتظهر للمستخدم: عربية فصحى قصيرة، من غير أي تفاصيل تقنية.
   /// النص التقني بيتحفظ في سجل التشخيص بس.
   static String _serverMessage(Object e, {String? table}) {
-    final raw = e is PostgrestException ? '${e.message}'.trim() : '$e'.trim();
+    // نص السيرفر الحقيقي بيتحفظ مع الصف المحجوز — الرسالة العامة لوحدها
+    // مش بتقول سبب الرفض، والتشخيص بيبقى مستحيل من غيرها.
+    final raw = e is PostgrestException
+        ? ('${e.code ?? ''}'.trim().isEmpty ? '${e.message}' : '${e.code}: ${e.message}').trim()
+        : '$e'.trim();
     if (raw.isNotEmpty) logIt('MartIQ sync server message (${table ?? '-'}): $raw');
-    switch (table) {
-      case 'stock_moves': return 'تعذر رفع حركة المخزون، سنعيد المحاولة تلقائيًا';
-      case 'sales': return 'تعذر رفع عملية البيع، سنعيد المحاولة تلقائيًا';
-      case 'returns': return 'تعذر رفع المرتجع، سنعيد المحاولة تلقائيًا';
-      case 'expenses': return 'تعذر رفع المصروف، سنعيد المحاولة تلقائيًا';
-      case 'products': return 'تعذر رفع الصنف، سنعيد المحاولة تلقائيًا';
-      case 'customers': return 'تعذر رفع حساب العميل، سنعيد المحاولة تلقائيًا';
-      case 'suppliers': return 'تعذر رفع حساب المورد، سنعيد المحاولة تلقائيًا';
-    }
-    return 'تعذر رفع البيانات، سنعيد المحاولة تلقائيًا';
+    final short = raw.length > 220 ? '${raw.substring(0, 220)}…' : raw;
+    final friendly = switch (table) {
+      'stock_moves' => 'تعذر رفع حركة المخزون',
+      'sales' => 'تعذر رفع عملية البيع',
+      'returns' => 'تعذر رفع المرتجع',
+      'expenses' => 'تعذر رفع المصروف',
+      'products' => 'تعذر رفع الصنف',
+      'customers' => 'تعذر رفع حساب العميل',
+      'suppliers' => 'تعذر رفع حساب المورد',
+      _ => 'تعذر رفع البيانات',
+    };
+    return short.isEmpty ? '$friendly، سنعيد المحاولة تلقائيًا' : '$friendly — $short';
   }
 
   static bool _isPermissionError(Object e) {
@@ -6962,10 +6982,19 @@ class SyncService {
                 logIt('MartIQ sync: product id adopt failed: $err');
               }
               if (adopted.isEmpty) {
-                // مفيش صف على السيرفر بنفس الكود: ده مش تكرار حقيقي، والصف مينفعش
-                // يتعلّم متزامن وهو مش مرفوع. بيتحجز في «السطور المرفوضة» بدل ما يختفي.
-                logIt('MartIQ sync: duplicate on products with no server row, quarantined');
-                await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e, table: table));
+                // مفيش صف على السيرفر بنفس الكود: التكرار على مفتاح الصف نفسه (id) —
+                // بيحصل لما يكون فيه صفين بنفس sync_id. بنولّد مفتاح جديد ونعيد مرة واحدة
+                // في نفس اللفة؛ لو فشل تاني وقتها بس بيتحجز في «السطور المرفوضة».
+                logIt('MartIQ sync: duplicate id on products, regenerating sync_id and retrying once');
+                final fresh = newUuid();
+                await db.db.update('products', {'sync_id': fresh, 'dirty': 1}, where: 'code = ?', whereArgs: ['${row['code']}']);
+                try {
+                  await client.from('products').upsert({...payload, 'id': fresh}, onConflict: 'user_id,code').timeout(const Duration(seconds: 25));
+                  done.add(fresh);
+                } catch (e2) {
+                  logIt('MartIQ sync: retry after new sync_id failed: $e2');
+                  await db.recordReject(table: table, row: {...row, 'sync_id': fresh}, serverCode: _serverCode(e2), message: _serverMessage(e2, table: table));
+                }
                 continue;
               }
             } else if (_isServerTimeout(e)) {
