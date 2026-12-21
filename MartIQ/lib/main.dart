@@ -5469,17 +5469,9 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text(
-          AccountStore.instance.inviteTrial
-              ? 'انتهت التجربة'
-              : (AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد'),
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text('تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason, trial: AccountStore.instance.inviteTrial)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
-        if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
-          const SizedBox(height: 4),
-          Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
-        ],
+        Text('بياناتك على الجهاز كما هي ولن تتأثر.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         const SizedBox(height: 18),
         TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود التفعيل')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
@@ -5491,8 +5483,6 @@ class _InviteGatePageState extends State<InviteGatePage> {
         )),
         const SizedBox(height: 10),
         const RequestCodeBar(),
-        const SizedBox(height: 12),
-        Text('بياناتك على الجهاز كما هي، ولن تمسح.', style: TextStyle(fontSize: 11.5, color: muted)),
         const SizedBox(height: 18),
         // خروج من الجلسة بس — بيانات الجهاز تفضل زي ما هي
         TextButton(
