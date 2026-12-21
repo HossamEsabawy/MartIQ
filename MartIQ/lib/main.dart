@@ -5511,6 +5511,29 @@ Future<bool> accountExistsOnServer(String uid) async {
   }
 }
 
+/// هل الإيميل ده مسجل بحساب على السيرفر؟ (الإيميل = حساب واحد، مفيش حسابين بنفس الإيميل)
+/// لو مش عارفين نجاوب، بنرجع false عشان ما نمنعش تسجيل بسبب مشكلة نت — السيرفر نفسه بيرفض التكرار.
+Future<bool> emailTakenOnServer(String email) async {
+  HttpClient? client;
+  try {
+    client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    final req = await client.postUrl(Uri.parse('$supabaseUrl/rest/v1/rpc/martiq_email_taken'));
+    req.headers.set('apikey', supabaseAnonKey);
+    req.headers.set('Authorization', 'Bearer $supabaseAnonKey');
+    req.headers.set('Content-Type', 'application/json');
+    req.add(utf8.encode(jsonEncode({'p_email': email.trim()})));
+    final res = await req.close().timeout(const Duration(seconds: 12));
+    final body = await utf8.decoder.bind(res).join();
+    if (res.statusCode != 200) return false;
+    return jsonDecode(body) == true;
+  } catch (e) {
+    logIt('MartIQ email taken check: $e');
+    return false;
+  } finally {
+    client?.close(force: true);
+  }
+}
+
 /// شاشة إجبارية لما كود التفعيل يتعطل: مفيش وصول للتطبيق غير بكود جديد.
 /// تأكيد الخروج — «نعم» بس، مفيش خانة كلمة مرور. الإلغاء أو الضغط برة = مفيش خروج.
 Future<bool> confirmSignOutDialog(BuildContext context) async {
@@ -5797,6 +5820,10 @@ class _AccountFormPageState extends State<AccountFormPage> {
         if (policy != null) throw Exception(policy);
         if (commonPasswords.contains(pw.toLowerCase())) throw Exception('كلمة المرور هذه شائعة للغاية، اختر واحدة أخرى');
         if (pw != confirm.text) throw Exception('تأكيد كلمة المرور غير مطابق');
+        // الإيميل = حساب واحد: مفيش حساب جديد على إيميل مسجل
+        if (await emailTakenOnServer(email.text)) {
+          throw Exception('الإيميل ده مسجل بالفعل، سجّل الدخول أو استعيد كلمة السر');
+        }
         await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw);
         if (AccountStore.instance.pendingEmail) {
           final serverMsg = AccountStore.instance.pendingSignupMessage;
@@ -6047,6 +6074,10 @@ class _RecoveryPageState extends State<RecoveryPage> {
     if (!isValidEmail(mail)) { setState(() => error = 'اكتب بريد صحيح مثل name@example.com'); return; }
     setState(() { busy = true; error = null; info = null; });
     try {
+      // الإيميل = حساب واحد: الاستعادة للحسابات المسجلة بس
+      if (!await emailTakenOnServer(mail)) {
+        throw Exception('الإيميل ده مش مسجل عندنا، اعمل حساب جديد');
+      }
       await AccountStore.instance.resetPassword(mail);
       if (!mounted) return;
       setState(() { codeSent = true; info = 'تم إرسال كود استعادة كلمة المرور إلى بريدك الإلكتروني\nتحقق من مجلد البريد غير المرغوب فيه.'; });
