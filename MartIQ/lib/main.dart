@@ -600,7 +600,7 @@ Future<bool> confirmAdminPassword(BuildContext context, String title) async {
   return ok == true;
 }
 
-const String kGenericError = 'حدثت مشكلة، حاول مرة أخرى';
+const String kGenericError = 'حدثت مشكلة، يرجى إعادة المحاولة';
 
 /// دخول السحابة من نفس شاشة التطبيق، مع قفل المحاولات على السيرفر.
 Future<AuthResponse> martiqSignIn({
@@ -1206,7 +1206,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
         busy = false;
         if (!ok) {
           final w = PinLock.instance.waitLeftSec;
-          error = w > 0 ? 'رمز غلط. استنى ${w > 60 ? '${(w / 60).ceil()} دقيقة' : '$w ثانية'}' : 'رمز غير صحيح، أعد المحاولة';
+          error = w > 0 ? 'رمز غير صحيح. انتظر ${w > 60 ? '${(w / 60).ceil()} دقيقة' : '$w ثانية'}' : 'رمز غير صحيح، أعد المحاولة';
           current = '';
         }
       });
@@ -1231,7 +1231,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
         setState(() {
           busy = false;
           if (ok) { step = 'new'; current = ''; error = ''; }
-          else { error = 'الرمز الحالي غلط'; current = ''; }
+          else { error = 'الرمز الحالي غير صحيح'; current = ''; }
         });
         return;
       }
@@ -1287,7 +1287,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
       SizedBox(width: 210, child: FilledButton(
         onPressed: busy ? null : _confirmFromServer,
         style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 48)),
-        child: busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Text('حاول مرة أخرى', style: TextStyle(fontWeight: FontWeight.bold)),
+        child: busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Text('أعد المحاولة', style: TextStyle(fontWeight: FontWeight.bold)),
       )),
       SizedBox(height: 20, child: error.isEmpty ? null : Text(error, style: TextStyle(fontSize: 12, color: danger))),
       const Spacer(flex: 1),
@@ -1543,7 +1543,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
     final had = PinLock.instance.hasPin;
     final a = cur.text.trim(), b = next.text.trim(), c = confirm.text.trim();
     if (b.length != PinLock.pinLen || c.length != PinLock.pinLen || (had && a.length != PinLock.pinLen)) {
-      setState(() => error = 'الرمز ٦ أرقام');
+      setState(() => error = 'الرمز من ٦ أرقام');
       return;
     }
     if (b != c) { setState(() => error = 'الرمزان غير متطابقين'); return; }
@@ -1552,7 +1552,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
     if (had) {
       final ok = await PinLock.instance.check(a);
       if (!ok) {
-        if (mounted) setState(() { busy = false; error = 'الرمز الحالي غلط'; });
+        if (mounted) setState(() { busy = false; error = 'الرمز الحالي غير صحيح'; });
         return;
       }
     }
@@ -1580,7 +1580,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
             Switch(value: lockOn, onChanged: busy ? null : (v) => _toggle(v)),
           ]),
           const SizedBox(height: 2),
-          Text('الرمز ٦ أرقام، ونفس الرمز مطلوب على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted, height: 1.4)),
+          Text('الرمز من ٦ أرقام، ونفس الرمز مطلوب على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted, height: 1.4)),
           const SizedBox(height: 12),
           // الحقول دي مالهاش معنى والقفل مطفي: بتتقفل وتخف وتتحول لرمادي
           Opacity(opacity: lockOn ? 1 : .45, child: IgnorePointer(ignoring: !lockOn, child: Column(children: [
@@ -1942,7 +1942,7 @@ String friendlyError(Object e) {
     return 'لا يمكن استخدام كلمة مرور قديمة';
   }
   if (m.contains('weak_password') || m.contains('weak password') || m.contains('password should be')) return 'كلمة المرور ضعيفة، اختر واحدة أقوى';
-  if (m.contains('rate limit') || m.contains('too many') || m.contains('only request this after')) return 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى';
+  if (m.contains('rate limit') || m.contains('too many') || m.contains('only request this after')) return 'محاولات كثيرة، يرجى الانتظار قليلًا ثم إعادة المحاولة';
   if (m.contains('sqlite') || m.contains('databaseexception') || m.contains('no such column') || m.contains('no such table') || m.contains('database is locked')) {
     return 'توجد مشكلة في بيانات التطبيق على الهاتف. أغلق التطبيق وافتحه مرة أخرى، وإن استمرت المشكلة فتواصل معنا';
   }
@@ -2217,7 +2217,7 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
               SizedBox(height: 8),
               Text(shortErrorLine('${snap.error}'), textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: navy, height: 1.5, fontSize: 12.5)),
               const SizedBox(height: 16),
-              FilledButton(onPressed: _retry, child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('حاول مرة أخرى', style: TextStyle(fontWeight: FontWeight.bold)))),
+              FilledButton(onPressed: _retry, child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('أعد المحاولة', style: TextStyle(fontWeight: FontWeight.bold)))),
               const SizedBox(height: 10),
               ExpansionTile(
                 title: const Text('تفاصيل', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
@@ -4116,20 +4116,20 @@ String? _rowValueError(String table, Map row, int index) {
     final field = '${cell.key}';
     final v = cell.value;
     if (v == null) {
-      if (_kRequiredFields.contains('$table.$field')) return 'الملف فيه بيانات ناقصة في $where.';
+      if (_kRequiredFields.contains('$table.$field')) return 'الملف يحتوي على بيانات ناقصة في $where.';
       continue;
     }
     if (v is bool) continue;
     if (v is num) {
       final d = v.toDouble();
-      if (!d.isFinite || d.abs() > 1e12) return 'الملف فيه رقم غير منطقي في $where.';
+      if (!d.isFinite || d.abs() > 1e12) return 'الملف يحتوي على رقم غير منطقي في $where.';
       if (d < 0 && _kNonNegativeFields.contains('$table.$field')) return 'يحتوي الملف على رقم سالب غير منطقي في $where.';
       continue;
     }
     if (v is String) {
-      if (v.length > _textCapFor(field)) return 'الملف فيه نص أطول من المسموح في $where.';
+      if (v.length > _textCapFor(field)) return 'الملف يحتوي على نص أطول من المسموح في $where.';
       for (final r in v.runes) {
-        if (r < 0x20 && r != 0x09 && r != 0x0a && r != 0x0d) return 'الملف فيه نص فيه حروف غير مسموحة في $where.';
+        if (r < 0x20 && r != 0x09 && r != 0x0a && r != 0x0d) return 'الملف يحتوي على نص به حروف غير مسموحة في $where.';
       }
       if ((field == 'created_at' || field == 'updated_at') && v.trim().isNotEmpty) {
         // تاريخ الحدث نفسه: مايعديش الخمس دقايق الجاية
@@ -4140,10 +4140,10 @@ String? _rowValueError(String table, Map row, int index) {
         final t = DateTime.tryParse(v.trim());
         if (t == null || t.year < 2000 || t.year > 2100) return 'يحتوي الملف على تاريخ غير منطقي في $where.';
       }
-      if (v.trim().isEmpty && _kRequiredFields.contains('$table.$field')) return 'الملف فيه بيانات ناقصة في $where.';
+      if (v.trim().isEmpty && _kRequiredFields.contains('$table.$field')) return 'الملف يحتوي على بيانات ناقصة في $where.';
       continue;
     }
-    return 'الملف فيه قيمة غير مدعومة في $where.';
+    return 'الملف يحتوي على قيمة غير مدعومة في $where.';
   }
   return null;
 }
@@ -4326,7 +4326,7 @@ class SupabaseAuthRepository implements AuthRepository {
       return 'لا يمكن استخدام كلمة مرور قديمة';
     }
     if (m.contains('weak_password') || m.contains('weak password') || m.contains('password should be')) return 'كلمة المرور ضعيفة، اختر واحدة أقوى';
-    if (m.contains('rate limit') || m.contains('too many')) return 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى';
+    if (m.contains('rate limit') || m.contains('too many')) return 'محاولات كثيرة، يرجى الانتظار قليلًا ثم إعادة المحاولة';
     return message;
   }
 
@@ -4854,7 +4854,7 @@ class AccountStore {
       final m = (d is Map) ? '${d['message'] ?? ''}'.trim() : '';
       // 429: نبعد الزرار شوية. مدة الانتظار اللي السيرفر بيبعتها في هيدر مش بتوصل من SDK،
       // فبنستخدم دقيقة، والرسالة نفسها بتقول للمستخدم يستنى.
-      if (e.status == 429) return AuthSendRefused(m.isEmpty ? 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى' : m, 60);
+      if (e.status == 429) return AuthSendRefused(m.isEmpty ? 'محاولات كثيرة، يرجى الانتظار قليلًا ثم إعادة المحاولة' : m, 60);
       if (e.status == 503) return AuthSendRefused(m.isEmpty ? 'الخادم مشغول الآن، أعد المحاولة بعد دقيقة' : m);
       if (e.status == 400 || e.status == 405) {
         // مشكلة في التطبيق نفسه: مفيش شاشة كود، بنعرض السبب وبس
@@ -5175,7 +5175,7 @@ class AccountStore {
         low.contains('xmlhttprequest error') ||
         low.contains('timed out') ||
         low.contains('timeout');
-    if (net) return 'تحقق من الاتصال وحاول مرة أخرى';
+    if (net) return 'تحقق من الاتصال وأعد المحاولة';
     var reason = '';
     var code = '';
     if (e is PostgrestException) {
@@ -5274,7 +5274,7 @@ class AccountStore {
       return {'ok': map['ok'] == true, 'reason': arabic, 'claim_token': map['claim_token']};
     } catch (e) {
       logIt('MartIQ redeem invite: $e');
-      return {'ok': false, 'reason': 'لا يمكن استخدام الكود الآن، حاول مرة أخرى'};
+      return {'ok': false, 'reason': 'لا يمكن استخدام الكود الآن، يرجى إعادة المحاولة'};
     }
   }
 
@@ -5473,7 +5473,7 @@ class AccountStore {
     if (!cloudReady) throw Exception('تحتاج اتصال بالإنترنت لحذف الحساب');
     final client = Supabase.instance.client;
     final email = (client.auth.currentUser?.email ?? _sessionEmail).trim();
-    if (email.isEmpty) throw Exception('لا يمكن التأكد من الحساب، حاول مرة أخرى');
+    if (email.isEmpty) throw Exception('لا يمكن التأكد من الحساب، يرجى إعادة المحاولة');
     if (password.isEmpty) throw const WrongPasswordException();
     try {
       await client.auth.signInWithPassword(email: email, password: password);
@@ -5485,7 +5485,7 @@ class AccountStore {
       await client.rpc('delete_my_account');
     } catch (e) {
       logIt('MartIQ delete account: $e');
-      throw Exception('لا يمكن حذف الحساب الآن، حاول مرة أخرى');
+      throw Exception('لا يمكن حذف الحساب الآن، يرجى إعادة المحاولة');
     }
     await wipeLocalAccountData();
     await signOut();
@@ -5916,7 +5916,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     if (busy) return;
     setState(() { error = null; busy = true; });
     try {
-      if (code.text.trim().length < 6) throw Exception('الكود ٦ أرقام');
+      if (code.text.trim().length < 6) throw Exception('الكود من ٦ أرقام');
       if (recoveryMode) {
         await AccountStore.instance.verifyRecoveryCode(email.text.trim().isEmpty ? AccountStore.instance.pendingEmailAddress : email.text, code.text);
         if (!mounted) return;
@@ -5960,7 +5960,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
       } else {
         await AccountStore.instance.resendCode();
       }
-      if (mounted) setState(() => info = 'أرسلنا كود جديد. إن لم يصل، تحقق من مجلد الرسائل غير المرغوب فيها وانتظر قليل قبل إعادة المحاولة.');
+      if (mounted) setState(() => info = 'أرسلنا كودًا جديدًا. إن لم يصل، تحقق من مجلد الرسائل غير المرغوب فيها وانتظر قليلًا قبل إعادة المحاولة.');
       _startCooldown();
     } catch (e) {
       if (mounted) setState(() => error = e is AuthSendRefused ? e.message : friendlyError(e));
@@ -6147,7 +6147,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
 
   Future<void> _verify() async {
     if (busy) return;
-    if (code.text.trim().length < 6) { setState(() => error = 'الكود ٦ أرقام'); return; }
+    if (code.text.trim().length < 6) { setState(() => error = 'الكود من ٦ أرقام'); return; }
     setState(() { busy = true; error = null; });
     try {
       await AccountStore.instance.verifyRecoveryCode(email.text.trim(), code.text.trim());
@@ -7511,7 +7511,7 @@ class _AdminPageState extends State<AdminPage> {
       logIt('MartIQ admin load: $e');
       if (await AccountStore.instance.handleExpiredSession(e)) return;
       if (mounted) setState(() {
-        if (rows.isEmpty) { cachedAt = null; error = 'تعذر تحميل الحسابات، حاول مرة أخرى'; }
+        if (rows.isEmpty) { cachedAt = null; error = 'تعذر تحميل الحسابات، يرجى إعادة المحاولة'; }
         loading = false;
       });
     }
@@ -8131,7 +8131,7 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
       } else if (raw.contains('not allowed')) {
         _msg('غير مسموح لك بهذا الإجراء');
       } else {
-        _msg('تعذر تنفيذ الطلب، حاول مرة أخرى');
+        _msg('تعذر تنفيذ الطلب، يرجى إعادة المحاولة');
       }
     } finally {
       if (mounted) setState(() { busy = false; pending = ''; });
@@ -8303,7 +8303,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
       setState(() => _torchOn = _c.value.torchState == TorchState.on);
     } catch (e) {
       logIt('MartIQ torch: $e');
-      _msg('تعذر تشغيل الفلاش على الكاميرا دي');
+      _msg('تعذر تشغيل الفلاش على هذه الكاميرا');
     }
   }
 
@@ -8338,7 +8338,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
               WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() {}); });
             }
             return Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(
-            'الكاميرا غير متاحة. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف ثم حاول مرة أخرى.',
+            'الكاميرا غير متاحة. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف ثم أعد المحاولة.',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.7))));
           },
@@ -8603,7 +8603,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     if (msg.isNotEmpty) return _friendly(msg);
     switch ('${r['server_code'] ?? ''}') {
       case 'MQS01': return 'المخزون على الخادم غير كافٍ لهذه الحركة';
-      case 'LOCAL': return 'السطر ناقص بيانات ومحتاج يتسجل من جديد';
+      case 'LOCAL': return 'السطر ناقص بيانات ويحتاج إلى تسجيل جديد';
     }
     return 'الخادم رفض السطر';
   }
@@ -8740,7 +8740,7 @@ class _RejectedNoticeState extends State<RejectedNotice> {
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text('$count سطر مرفوض', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: navy)),
                 const SizedBox(height: 2),
-                Text('الخادم رفضها ومحتاجة مراجعة', style: TextStyle(fontSize: 11, color: muted)),
+                Text('رفضها الخادم وتحتاج إلى مراجعة', style: TextStyle(fontSize: 11, color: muted)),
               ])),
               Icon(Icons.chevron_left, size: 20, color: muted),
             ]),
@@ -9553,7 +9553,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       title: const Text('المزامنة تحتاج محاولة أخرى'),
       content: Text(friendly, style: const TextStyle(fontSize: 13.5, height: 1.7)),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا')),
         FilledButton(onPressed: () async { Navigator.pop(ctx); await SyncService.syncNow(); if (mounted) setState(() {}); }, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('إعادة المحاولة')),
       ],
     ));
@@ -9664,7 +9664,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       content: const Text('هذا الملف غير محمي بكلمة مرور، وأي شخص يصل إليه يمكنه قراءة كل بيانات المحل. احفظه في مكان آمن، وامسحه بعد الانتهاء منه.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('اعمل النسخة')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('أنشئ النسخة')),
       ],
     ));
     if (ok != true) return;
@@ -9678,7 +9678,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       await Share.shareXFiles([XFile(file.path)], text: 'نسخة احتياطية من بيانات MartIQ');
     } catch (e) {
       logIt('MartIQ backup: $e');
-      _msg('تعذر إنشاء النسخة الاحتياطية، حاول مرة أخرى');
+      _msg('تعذر إنشاء النسخة الاحتياطية، يرجى إعادة المحاولة');
     } finally {
       // بنمسح الملف المؤقت بعد ما شاشة المشاركة تقفل
       try { if (made != null && await made.exists()) await made.delete(); } catch (_) {}
@@ -9786,7 +9786,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
               },
               child: const Text('نسخ التفاصيل'),
             ),
-            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا')),
           ],
         ));
       }
@@ -10190,7 +10190,7 @@ class _ManagementPageState extends State<ManagementPage> {
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ delete: $e');
-      _msg('تعذر حذف هذا السطر، حاول مرة أخرى');
+      _msg('تعذر حذف هذا السطر، يرجى إعادة المحاولة');
     }
   }
 
@@ -10215,7 +10215,7 @@ class _ManagementPageState extends State<ManagementPage> {
         await ShopDb.instance.deleteExpense(id);
       }
       await _load();
-      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'اتمسح المصروف');
+      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'تم حذف المصروف');
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ delete row $table: $e');
@@ -10522,7 +10522,7 @@ class _ManagementPageState extends State<ManagementPage> {
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ markPaid: $e');
-      _msg('تعذر تسجيل السداد، حاول مرة أخرى');
+      _msg('تعذر تسجيل السداد، يرجى إعادة المحاولة');
     }
   }
 
@@ -10554,7 +10554,7 @@ class _ManagementPageState extends State<ManagementPage> {
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ clearTable: $e');
-      _msg('تعذر التصفير، حاول مرة أخرى');
+      _msg('تعذر التصفير، يرجى إعادة المحاولة');
     }
   }
 
@@ -10696,7 +10696,7 @@ class _ManagementPageState extends State<ManagementPage> {
     final total = rows.fold<double>(0, (v, r) => v + numOf(r['amount']));
     return _section(
       title: purchase ? 'مردودات المشتريات' : 'مردودات المبيعات',
-      subtitle: purchase ? 'ترجيع كمية من منتج للمورد' : 'عميل رجع منتج',
+      subtitle: purchase ? 'إرجاع كمية من منتج إلى المورد' : 'عميل أرجع منتجًا',
       icon: purchase ? Icons.assignment_return_outlined : Icons.assignment_return,
       color: const Color(0xFF547C91),
       total: '${money.format(total)}',
@@ -10912,7 +10912,7 @@ class _ManagementPageState extends State<ManagementPage> {
               content: Text('لم تكتمل المزامنة. بياناتك على الجهاز كما هي، وسنحاول مرة أخرى بشكل تلقائي. إن استمرت المشكلة، أرسل لنا التفاصيل بالزر أدناه.', style: TextStyle(fontSize: 13.5, height: 1.6)),
               actions: [
                 TextButton(onPressed: () async { await copyThenClear(SyncService.lastErrorDetail); if (ctx.mounted) Navigator.pop(ctx); if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('تم نسخ التفاصيل — أرسل لنا ما تم نسخه'))); }, child: const Text('انسخ التفاصيل')),
-                FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+                FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا')),
               ],
             )),
           )),
@@ -11110,8 +11110,8 @@ const Map<String, List<String>> kReleaseNotes = {
   ],
   '3.3.7': [
     'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
-    'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ومفيش رسائل معلقة بعد تسجيل الخروج.',
-    'شاشة كود التفعيل تفضل ظاهرة للحساب المتوقف، وإدخال كود صحيح يدخّلك التطبيق من غير إعادة تسجيل الدخول.',
+    'أصبحت العمليات الجماعية تُعرض في رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ولا توجد رسائل معلقة بعد تسجيل الخروج.',
+    'تظل شاشة كود التفعيل ظاهرة للحساب الموقوف، وإدخال كود صحيح يدخلك إلى التطبيق دون إعادة تسجيل الدخول.',
     'توحيد اسم كود التفعيل في كل التطبيق.',
   ],
   '3.3.6': [
@@ -11137,7 +11137,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'إصلاح خصم المخزون مرتين عند استرجاع عملية، وإصلاح تعارض الكميات بين الأجهزة.',
     'إصلاح توقف المخزون عن الظهور بعد خمس جلسات، ورجوع السطور المحذوفة.',
     'بطاقة الجهاز أصبحت واحدة لكل جهاز، و«الجهاز الحالي» يظهر مرة واحدة.',
-    'الآلة الحاسبة تفتح بمظهر التطبيق نفسه من أول مرة، والأرقام بترتيبها الصحيح من اليمين إلى اليسار.',
+    'تفتح الآلة الحاسبة بمظهر التطبيق نفسه من أول استخدام، والأرقام بترتيبها الصحيح من اليمين إلى اليسار.',
     '«آخر نشاط» في شاشة مدير الحسابات أصبح يتحدث مع كل فتح للتطبيق.',
     'تحسين نصوص شاشة عمليات المزامنة، وعلامة ✓ في خانة كود الجهاز.',
   ],
@@ -11145,7 +11145,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'رقم الأوردر الجديد يبدأ بكود الجهاز، مثل AB-10001، ويمكنك تغيير الكود من إعدادات الحساب.',
     'مزامنة تلقائية في الخلفية أربع مرات في اليوم: ١٢ ص، ٦ ص، ١٢ م، ٦ م.',
     'شاشة «عمليات لم تتزامن» تعرض أي عملية رُفضت مع إعادة المحاولة.',
-    'شاشة «الأجهزة النشطة» بتعرض أجهزتك وآخر ظهور لكل جهاز.',
+    'شاشة «الأجهزة النشطة» تعرض أجهزتك وآخر ظهور لكل جهاز.',
     'صلاحية الكود أصبحت تُتحقق على الخادم أيضًا، وليس على الجهاز فقط.',
     'لقطة التطبيقات الحديثة مقفولة، والتطبيق يفتح على شاشة القفل.',
   ],
@@ -11661,7 +11661,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         // حالة الاتصال فوق القايمة كلها: سطر حالة، مش عنصر جوه الإشعارات
         if (offline) Padding(padding: const EdgeInsets.only(bottom: 12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), decoration: BoxDecoration(color: softFill, borderRadius: BorderRadius.circular(10)), child: Row(children: [
           Icon(Icons.cloud_off_rounded, size: 16, color: muted), const SizedBox(width: 6),
-          Expanded(child: Text('بدون اتصال: بتشوف آخر إشعارات محفوظة على الجهاز، وهتتحدث أول ما يرجع النت.', style: TextStyle(fontSize: 12, color: navy, height: 1.5))),
+          Expanded(child: Text('بدون اتصال: تُعرض آخر الإشعارات المحفوظة على الجهاز، وستُحدَّث بمجرد عودة الاتصال.', style: TextStyle(fontSize: 12, color: navy, height: 1.5))),
         ]))),
         if (admin) Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [Icon(Icons.campaign_outlined, size: 18, color: sage), SizedBox(width: 8), Text('إرسال إشعار لكل المستخدمين', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5))]),
@@ -11779,7 +11779,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. حاول مرة أخرى.';
+          error = 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. يرجى إعادة المحاولة.';
         });
       }
       return;
@@ -11798,10 +11798,10 @@ class _WipeDataPageState extends State<WipeDataPage> {
         setState(() {
           busy = false;
           error = missing
-            ? 'بيانات الجهاز اتمسحت، لكن الحذف من السحابة غير مفعل على الحساب بعد. اضغط «مزامنة الآن» بعد تنفيذ خطوة قاعدة البيانات.'
+            ? 'تم مسح بيانات الجهاز، لكن الحذف من السحابة غير مفعّل على الحساب بعد. اضغط «مزامنة الآن» بعد تنفيذ خطوة قاعدة البيانات.'
             : (msg == 'Exception: offline'
-                ? 'بيانات الجهاز اتمسحت. محتاج اتصال بالإنترنت لحذف نسخة السحابة — اضغط «مزامنة الآن» بعد ما النت يرجع.'
-                : 'بيانات الجهاز اتمسحت، وتعذر حذف السحابة. اضغط «مزامنة الآن» لإعادة المحاولة.');
+                ? 'تم مسح بيانات الجهاز. يلزم اتصال بالإنترنت لحذف نسخة السحابة — اضغط «مزامنة الآن» بعد عودة الاتصال.'
+                : 'تم مسح بيانات الجهاز، وتعذر حذف نسخة السحابة. اضغط «مزامنة الآن» لإعادة المحاولة.');
         });
       }
       return;
@@ -11848,10 +11848,10 @@ class _WipeDataPageState extends State<WipeDataPage> {
             Text('تم حذف المنتجات والمبيعات والمردودات والمصروفات وحسابات العملاء والموردين من الجهاز ومن السحابة. حسابك نفسه ما زال موجود.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
             if (cloudNote != null) ...[
               const SizedBox(height: 10),
-              Text('ملاحظة: توجد بيانات لم تُحذف بعد على الخادم من جهازك (${cloudNote!.length == 1 ? 'جدول واحد' : '${cloudNote!.length} جداول'}). اضغط «مزامنة الآن» من القائمة، وإن بقيت بعدها فأعد محاولة الحذف.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: danger)),
+              Text('ملاحظة: توجد بيانات لم تُحذف بعد على الخادم من جهازك (${cloudNote!.length == 1 ? 'جدول واحد' : '${cloudNote!.length} جداول'}). اضغط «مزامنة الآن» من القائمة، وإن استمرت بعد ذلك فأعد محاولة الحذف.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: danger)),
             ],
             const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.pop(context), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)), child: const Text('تمام')),
+            FilledButton(onPressed: () => Navigator.pop(context), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)), child: const Text('حسنًا')),
           ]))),
         ] else if (busy) ...[
           Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.fromLTRB(18, 24, 18, 20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -11879,7 +11879,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
             _bullet('حسابات العملاء والموردين'),
             _bullet('تقارير المحل'),
             const SizedBox(height: 6),
-            Text('الحساب نفسه يبقى كما هو، ويمكنك البدء من جديد. يتم الحذف من الجهاز ومن السحابة.', style: TextStyle(fontSize: 12.5, height: 1.7, color: muted)),
+            Text('يبقى الحساب نفسه كما هو، ويمكنك البدء من جديد. يتم الحذف من الجهاز ومن السحابة.', style: TextStyle(fontSize: 12.5, height: 1.7, color: muted)),
           ]))),
           const SizedBox(height: 12),
           Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -11964,7 +11964,7 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
     try {
       final client = Supabase.instance.client;
       final uid = client.auth.currentUser?.id;
-      if (uid == null) throw Exception('لازم تسجل الدخول الأول');
+      if (uid == null) throw Exception('يجب تسجيل الدخول أولًا');
       final list = await client.storage.from('martiq-archive').list(path: uid);
       final found = <String>[];
       for (final f in list) {
@@ -11986,7 +11986,7 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
     try {
       final client = Supabase.instance.client;
       final uid = client.auth.currentUser?.id;
-      if (uid == null) throw Exception('لازم تسجل الدخول الأول');
+      if (uid == null) throw Exception('يجب تسجيل الدخول أولًا');
       var i = 0;
       for (final period in months) {
         // الترتيب الأقدم للأحدث (months متّرتبة تصاعديًا)
@@ -12124,7 +12124,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       if (mounted) setState(() { products = c['products'] ?? 0; moves = c['moves'] ?? 0; loading = false; });
     } catch (e) {
       logIt('MartIQ cleanup counts: $e');
-      if (mounted) setState(() { loading = false; error = 'تعذر قراءة الأرقام، حاول مرة أخرى.'; });
+      if (mounted) setState(() { loading = false; error = 'تعذر قراءة الأرقام، يرجى إعادة المحاولة.'; });
     }
   }
 
@@ -12401,7 +12401,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     if (ok != true) return;
     setState(() => busySessions = true);
     try {
-      if (!cloudReady) throw Exception('محتاج إنترنت');
+      if (!cloudReady) throw Exception('يحتاج إلى اتصال بالإنترنت');
       await Supabase.instance.client.auth.signOut(scope: keepThis ? SignOutScope.others : SignOutScope.global).timeout(const Duration(seconds: 20));
       if (!keepThis) {
         await widget.onSignOut();
@@ -12411,7 +12411,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       }
     } catch (e) {
       logIt('MartIQ sessions: $e');
-      if (mounted) _msg('لا يمكن تنفيذ الطلب الآن، تحقق من الاتصال وحاول مرة أخرى', 'password');
+      if (mounted) _msg('لا يمكن تنفيذ الطلب الآن، تحقق من الاتصال وأعد المحاولة', 'password');
     } finally {
       if (mounted) setState(() => busySessions = false);
     }
@@ -12505,7 +12505,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     final policy = passwordPolicyError(a);
     if (policy != null) { _msg(policy, 'password'); return; }
     if (a != b) { _msg('كلمتا المرور غير متطابقتين', 'password'); return; }
-    if (a == cur) { _msg('كلمة المرور الجديدة لازم تكون مختلفة عن الحالية', 'password'); return; }
+    if (a == cur) { _msg('يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية', 'password'); return; }
     if (!cloudReady) { _msg('تحتاج اتصال بالإنترنت لتغيير كلمة المرور', 'password'); return; }
     setState(() { busyPass = true; note = null; });
     try {
@@ -12519,17 +12519,17 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         if (code == 'current_password_required') {
           _msg('كلمة المرور الحالية مطلوبة', 'password');
         } else if (code == 'current_password_invalid') {
-          _msg('كلمة المرور الحالية غلط', 'password');
+          _msg('كلمة المرور الحالية غير صحيحة', 'password');
         } else if (code == 'same_password') {
-          _msg('كلمة المرور الجديدة لازم تكون مختلفة عن الحالية', 'password');
+          _msg('يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية', 'password');
         } else if (code == 'weak_password' || msg.contains('weak') || msg.contains('password should')) {
-          _msg('كلمة المرور الجديدة ضعيفة، اختار واحدة أقوى', 'password');
+          _msg('كلمة المرور الجديدة ضعيفة، اختر واحدة أقوى', 'password');
         } else if (code == 'no_session' || status == '401') {
           _msg('تحتاج إلى تسجيل الدخول مرة أخرى', 'password');
         } else if (msg.contains('same password')) {
-          _msg('كلمة المرور الجديدة لازم تكون مختلفة عن الحالية', 'password');
+          _msg('يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية', 'password');
         } else {
-          _msg('لا يمكن تغيير كلمة المرور الآن، حاول مرة أخرى', 'password');
+          _msg('لا يمكن تغيير كلمة المرور الآن، يرجى إعادة المحاولة', 'password');
         }
         return;
       }
@@ -12541,7 +12541,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     } catch (e) {
       // مفيش أي بيانات من كلمة المرور في اللوج، ولا حتى نص الخطأ
       logIt('MartIQ password change failed');
-      _msg('لا يمكن تغيير كلمة المرور الآن، تحقق من الاتصال وحاول مرة أخرى', 'password');
+      _msg('لا يمكن تغيير كلمة المرور الآن، تحقق من الاتصال وأعد المحاولة', 'password');
     } finally { if (mounted) setState(() => busyPass = false); }
   }
 
@@ -12564,7 +12564,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     if (exp != null && !DateTime.now().isBefore(exp.toLocal())) {
       return 'انتهى الكود يوم ${DateFormat('yyyy/MM/dd').format(exp.toLocal())}';
     }
-    if (st.inviteBlocked) return 'الحساب محتاج كود تفعيل جديد';
+    if (st.inviteBlocked) return 'الحساب يحتاج إلى كود تفعيل جديد';
     if (st.inviteValidUntil == null) return 'لا يوجد كود تفعيل مفعل بعد';
     final d = st.inviteDaysLeft;
     if (d <= 0) return 'الكود انتهى';
@@ -12875,7 +12875,7 @@ class _StockPageState extends State<StockPage> {
           titleTextStyle: TextStyle(color: navy, fontSize: 16.5, fontWeight: FontWeight.w800),
           contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
           title: const Text('الكود محجوز'),
-          content: Text('الكود ${srcCode.text.trim()} محجوز لـ «$ownerName». أول كود فاضي $free — تحب تستخدمه؟'),
+          content: Text('الكود ${srcCode.text.trim()} محجوز لـ «$ownerName». أول كود متاح $free — هل تريد استخدامه؟'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('اكتب كودًا آخر')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
@@ -13426,7 +13426,7 @@ class _InventoryPageState extends State<InventoryPage> {
                         await refresh();
                         if (ctx.mounted) Navigator.pop(ctx);
                         if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('رجعنا ${r['name']}')));
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('تم استرجاع ${r['name']}')));
                         }
                       } catch (e) {
                         logIt('MartIQ restore product: $e');
@@ -13465,7 +13465,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
   void _addedFail() {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لم تسجل الكمية. حاول مرة أخرى، وإن تكرر الأمر فأخبرنا.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لم تسجل الكمية. يرجى إعادة المحاولة، وإن تكرر الأمر فأخبرنا.')));
     }
   }
 
@@ -13505,7 +13505,7 @@ class _InventoryPageState extends State<InventoryPage> {
           content: Text('لديك صنف اسمه «${existing['name']}» بالكود ${existing['code']}.\nهل تريد إضافة الكمية إلى هذا الصنف، أم تسجيله كصنف جديد بكود جديد؟'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, 'new'), child: const Text('صنف جديد')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, 'merge'), child: Text('ضيف على ${existing['code']}')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'merge'), child: Text('أضف إلى ${existing['code']}')),
           ],
         ));
         if (choice == null) return; // قفل النافذة = مفيش إضافة، ومفيش رسالة نجاح
@@ -13525,7 +13525,7 @@ class _InventoryPageState extends State<InventoryPage> {
             titleTextStyle: TextStyle(color: navy, fontSize: 16.5, fontWeight: FontWeight.w800),
             contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
             title: const Text('الكود محجوز'),
-            content: Text('الكود $typedCode محجوز لـ «${same.first['name']}». أول كود فاضي $free — تحب تستخدمه؟'),
+            content: Text('الكود $typedCode محجوز لـ «${same.first['name']}». أول كود متاح $free — هل تريد استخدامه؟'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('اكتب كودًا آخر')),
               FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
@@ -14132,7 +14132,7 @@ class SalesLogCard extends StatelessWidget {
                   Text('الربح: ${profit == null ? '—' : money.format(profit)}', style: TextStyle(color: navy, fontSize: 13)),
                   Text('التاريخ: ${_dayLabel(r['created_at'])}', style: TextStyle(color: navy, fontSize: 13)),
                 ]),
-                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا'))],
               ));
             }
             return SingleChildScrollView(
@@ -15350,9 +15350,9 @@ class _ReportViewPageState extends State<ReportViewPage> {
         out.add(_para('كل الأصناف لديك تم بيعها خلال الشهر.'));
       } else {
         for (final p in idle) {
-          out.add(_para('• ${p['name']} — عندك ${money.format(numOf(p['quantity']))} ولا توجد عليها مبيعات'));
+          out.add(_para('• ${p['name']} — لديك ${money.format(numOf(p['quantity']))} ولا توجد عليها مبيعات'));
         }
-        out.add(_para('يمكنك عمل عرض عليها أو تخفيض سعرها قليلًا لتنشط حركتها.'));
+        out.add(_para('يمكنك إضافة عرض عليها أو تخفيض سعرها قليلًا لتنشيط حركتها.'));
       }
       out.add(_para('هذه النصائح مبنية على مبيعاتك ومخزونك، وليست أرقام تقديرية.'));
     }
