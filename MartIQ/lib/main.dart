@@ -5471,7 +5471,7 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 16),
         Text('تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text('بياناتك على الجهاز كما هي ولن تتأثر.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text('تم إلغاء تفعيل حسابك\nاضغط على الزر أدناه للحصول على كود جديد', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         const SizedBox(height: 18),
         TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود التفعيل')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
@@ -5483,6 +5483,8 @@ class _InviteGatePageState extends State<InviteGatePage> {
         )),
         const SizedBox(height: 10),
         const RequestCodeBar(),
+        const SizedBox(height: 12),
+        Text('بياناتك على الجهاز كما هي، ولن تمسح.', style: TextStyle(fontSize: 11.5, color: muted)),
         const SizedBox(height: 18),
         // خروج من الجلسة بس — بيانات الجهاز تفضل زي ما هي
         TextButton(
@@ -10767,7 +10769,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
     'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ومفيش رسائل معلقة بعد تسجيل الخروج.',
     'شاشة كود التفعيل تفضل ظاهرة للحساب المتوقف، وإدخال كود صحيح يدخّلك التطبيق من غير إعادة تسجيل الدخول.',
-    'تغيير «كود الدعوة» إلى «كود التفعيل» في كل التطبيق.',
+    'توحيد اسم كود التفعيل في كل التطبيق.',
   ],
   '3.3.6': [
     'إصلاح مزامنة حركات الجرد: لم يعد يُرسل كود الجهاز لجدول حركات المخزون.',
