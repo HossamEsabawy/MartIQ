@@ -91,8 +91,10 @@ jobs:
         working-directory: MartIQ
         run: |
           CODE=$(grep -m1 '^version:' pubspec.yaml | sed 's/.*+//')
+          VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: //; s/+.*//')
           DATE=$(TZ=Africa/Cairo date +%Y-%m-%d)
           sed -i "s/^const int appBuildNumber = .*/const int appBuildNumber = $CODE;/" lib/main.dart
+          sed -i "s/^const appVersion = .*/const appVersion = '$VER';/" lib/main.dart
           sed -i "s/^const String appBuildDate = .*/const String appBuildDate = '$DATE';/" lib/main.dart
 
       - name: Configure release signing
@@ -116,6 +118,18 @@ jobs:
           grep -q 'allowBackup' $MAN || sed -i 's|android:icon="@mipmap/ic_launcher"|android:allowBackup="false" android:fullBackupContent="false" android:icon="@mipmap/ic_launcher"|' $MAN
           grep -q 'usesCleartextTraffic' $MAN || sed -i 's|android:icon="@mipmap/ic_launcher"|android:usesCleartextTraffic="false" android:icon="@mipmap/ic_launcher"|' $MAN
           sed -i 's|android:label="[^"]*"|android:label="MartIQ"|' $MAN
+
+      - name: Update installer (provider + permission)
+        working-directory: MartIQ
+        run: |
+          MAN=android/app/src/main/AndroidManifest.xml
+          grep -q 'REQUEST_INSTALL_PACKAGES' $MAN || sed -i 's|</manifest>|    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>|' $MAN
+          grep -q 'fileprovider' $MAN || sed -i 's|</application>|        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true">\n            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/martiq_paths" />\n        </provider>\n    </application>|' $MAN
+          R=android/app/src/main/res
+          mkdir -p $R/xml
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<paths>' '    <external-files-path name="updates" path="updates/" />' '    <cache-path name="cache" path="." />' '</paths>' > $R/xml/martiq_paths.xml
+          grep -n 'REQUEST_INSTALL_PACKAGES\|fileprovider' $MAN
+          cat $R/xml/martiq_paths.xml
 
       - name: Gradle repositories (fallback)
         run: |

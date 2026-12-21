@@ -15,6 +15,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -348,8 +349,8 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.8';
-const int appBuildNumber = 77;
+const appVersion = '3.4.2';
+const int appBuildNumber = 227;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
 const commonPasswords = <String>{
@@ -9186,6 +9187,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _loadNotifications();
     // النت بيرجع في أي وقت: بنأعد المحاولة من غير ما نقفل التطبيق
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
+    // فحص التحديث في الخلفية بعد أول رسم: ما بيوقفش فتح التطبيق ولا بيستنى الشبكة
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdate());
+  }
+
+  AppReleaseInfo? _update;
+
+  Future<void> _checkForUpdate() async {
+    final rel = await AppUpdater.instance.check();
+    if (!mounted || rel == null) return;
+    setState(() => _update = rel);
+    await showUpdateDialog(context, rel, onSkip: () {
+      if (mounted) setState(() => _update = null);
+    });
   }
 
   @override void dispose() {
@@ -9595,6 +9609,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
         const SizedBox(height: 10),
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(14, 2, 14, 8), children: [
           _sideCard(Icons.menu_book_outlined, 'دليل الاستخدام', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const UsageGuidePage())); }, subtitle: 'شرح كل شاشة وميزة خطوة بخطوة', highlight: true),
+          if (_update != null)
+            _sideCard(Icons.system_update_alt_rounded, 'تحديث متاح', () { Navigator.pop(context); showUpdateDialog(context, _update!, onSkip: () { if (mounted) setState(() => _update = null); }); }, subtitle: 'الإصدار ${_update!.versionName}', highlight: true),
           _sideCard(Icons.settings_outlined, 'الإعدادات', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(onBackup: _backup, onRestore: _restore, onSignOut: () async { await AccountStore.instance.signOut(); }, onDeleteAccount: _openDeleteAccount))); }),
           _sideCard(Icons.sticky_note_2_outlined, 'نظّم معاملاتك', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const NotesListPage())); }, subtitle: 'سجّل معاملاتك ونظّمها في مكان واحد'),
           _darkModeCard(),
@@ -16037,6 +16053,233 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
           )),
         ])),
       ),
+    );
+  }
+}
+
+// ======================= تحديث التطبيق (توزيع مباشر) =======================
+/// نسخة منشورة على السيرفر، جاية من جدول app_releases.
+class AppReleaseInfo {
+  const AppReleaseInfo({
+    required this.versionName,
+    required this.versionCode,
+    required this.apkUrl,
+    required this.sha256,
+    required this.sizeBytes,
+    required this.notes,
+  });
+  final String versionName;
+  final int versionCode;
+  final String apkUrl;
+  final String sha256;
+  final int sizeBytes;
+  final String notes;
+}
+
+/// فحص التحديث وتنزيله وتثبيته. كل الشبكة بتحصل في الخلفية وما بتوقفش فتح التطبيق.
+class AppUpdater {
+  AppUpdater._();
+  static final instance = AppUpdater._();
+  static const MethodChannel _channel = MethodChannel('martiq/install');
+
+  final ValueNotifier<AppReleaseInfo?> available = ValueNotifier<AppReleaseInfo?>(null);
+  bool _checking = false;
+
+  static const _skippedKey = 'update_skipped_code';
+
+  /// بترجع أحدث نسخة منشورة لو أعلى من نسخة التطبيق، وإلا null.
+  Future<AppReleaseInfo?> check() async {
+    if (_checking) return available.value;
+    _checking = true;
+    try {
+      final rows = await Supabase.instance.client
+          .from('app_releases')
+          .select()
+          .eq('platform', 'android')
+          .eq('active', true)
+          .order('version_code', ascending: false)
+          .limit(1)
+          .timeout(const Duration(seconds: 8));
+      if (rows is! List || rows.isEmpty) return null;
+      final r = Map<String, dynamic>.from(rows.first as Map);
+      final code = (r['version_code'] as num?)?.toInt() ?? 0;
+      final info = AppReleaseInfo(
+        versionName: '${r['version_name'] ?? ''}',
+        versionCode: code,
+        apkUrl: '${r['apk_url'] ?? ''}',
+        sha256: '${r['sha256'] ?? ''}',
+        sizeBytes: (r['size_bytes'] as num?)?.toInt() ?? 0,
+        notes: '${r['notes'] ?? ''}',
+      );
+      if (code <= appBuildNumber || info.apkUrl.isEmpty) {
+        available.value = null;
+        return null;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if ((prefs.getInt(_skippedKey) ?? 0) >= code) {
+        available.value = null;
+        return null;
+      }
+      available.value = info;
+      return info;
+    } catch (e) {
+      logIt('MartIQ update check: $e');
+      return null;
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> skip(int versionCode) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_skippedKey, versionCode);
+    } catch (e) {
+      logIt('MartIQ update skip: $e');
+    }
+    available.value = null;
+  }
+
+  /// بينزّل الملف ويتحقق من الحجم والبصمة، وبعدها بيفتح المثبّت.
+  /// بيرجع null لو نجح، أو نص رسالة الخطأ، أو 'needs_permission'.
+  Future<String?> downloadAndInstall(AppReleaseInfo info, {void Function(double)? onProgress}) async {
+    try {
+      final base = await getExternalStorageDirectory();
+      if (base == null) return 'تعذّر الوصول إلى مساحة التطبيق';
+      final dir = Directory(p.join(base.path, 'updates'));
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final file = File(p.join(dir.path, 'MartIQ-${info.versionName}.apk'));
+      if (await file.exists()) await file.delete();
+
+      final client = http.Client();
+      try {
+        final resp = await client.send(http.Request('GET', Uri.parse(info.apkUrl)));
+        if (resp.statusCode != 200) return 'تعذّر تنزيل التحديث (${resp.statusCode})';
+        final total = info.sizeBytes > 0 ? info.sizeBytes : (resp.contentLength ?? 0);
+        var received = 0;
+        final sink = file.openWrite();
+        await for (final chunk in resp.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0 && onProgress != null) onProgress(received / total);
+        }
+        await sink.flush();
+        await sink.close();
+      } finally {
+        client.close();
+      }
+
+      final len = await file.length();
+      if (info.sizeBytes > 0 && len != info.sizeBytes) return 'حجم الملف غير مطابق';
+      if (info.sha256.trim().isNotEmpty) {
+        final digest = sha256.convert(await file.readAsBytes()).toString();
+        if (digest.toLowerCase() != info.sha256.trim().toLowerCase()) return 'بصمة الملف غير مطابقة';
+      }
+
+      final can = await _channel.invokeMethod<bool>('canInstall');
+      if (can != true) return 'needs_permission';
+      await _channel.invokeMethod('installApk', file.path);
+      return null;
+    } catch (e) {
+      logIt('MartIQ update install: $e');
+      return 'تعذّر تنزيل التحديث أو تثبيته';
+    }
+  }
+
+  Future<void> openInstallSettings() async {
+    try {
+      await _channel.invokeMethod('openInstallSettings');
+    } catch (e) {
+      logIt('MartIQ update settings: $e');
+    }
+  }
+}
+
+/// نافذة التحديث: رقم النسخة والملاحظات وزر التحديث مع شريط تقدّم.
+Future<void> showUpdateDialog(BuildContext context, AppReleaseInfo info, {VoidCallback? onSkip}) async {
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _UpdateDialog(info: info, onSkip: onSkip),
+  );
+}
+
+class _UpdateDialog extends StatefulWidget {
+  const _UpdateDialog({required this.info, this.onSkip});
+  final AppReleaseInfo info;
+  final VoidCallback? onSkip;
+  @override State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  double? _progress;
+  String _message = '';
+
+  Future<void> _start() async {
+    setState(() {
+      _message = '';
+      _progress = 0;
+    });
+    final err = await AppUpdater.instance.downloadAndInstall(widget.info, onProgress: (v) {
+      if (mounted) setState(() => _progress = v);
+    });
+    if (!mounted) return;
+    if (err == 'needs_permission') {
+      setState(() {
+        _progress = null;
+        _message = 'السماح بتثبيت التطبيقات من MartIQ مطلوب. اضغط «فتح الإعدادات» ثم فعّل السماح.';
+      });
+      return;
+    }
+    setState(() => _progress = null);
+    if (err != null) {
+      setState(() => _message = err);
+      return;
+    }
+    Navigator.pop(context);
+  }
+
+  @override Widget build(BuildContext context) {
+    final busy = _progress != null;
+    return AlertDialog(
+      backgroundColor: card,
+      title: Text('تحديث متاح', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 17)),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('الإصدار ${widget.info.versionName}', style: TextStyle(color: navy, fontSize: 13.5, fontWeight: FontWeight.w700)),
+        if (widget.info.notes.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(widget.info.notes.trim(), style: TextStyle(color: navy, fontSize: 12.5, height: 1.7)),
+        ],
+        if (busy) ...[
+          const SizedBox(height: 14),
+          LinearProgressIndicator(value: (_progress! <= 0 || _progress! >= 1) ? null : _progress, color: brandFill, backgroundColor: softFill),
+          const SizedBox(height: 6),
+          Text(_progress! >= 1 ? 'جارٍ التحقق من الملف…' : 'جارٍ التنزيل… ${(_progress! * 100).clamp(0, 100).toStringAsFixed(0)}%',
+            textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 11.5)),
+        ],
+        if (_message.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 10), child: Text(_message, textAlign: TextAlign.center,
+            style: TextStyle(color: const Color(0xFFC0392B), fontSize: 12, height: 1.6))),
+      ]),
+      actions: [
+        if (!busy) TextButton(
+          onPressed: () async {
+            await AppUpdater.instance.skip(widget.info.versionCode);
+            if (mounted) Navigator.pop(context);
+            widget.onSkip?.call();
+          },
+          child: Text('لاحقًا', style: TextStyle(color: muted, fontWeight: FontWeight.w700)),
+        ),
+        if (!busy && _message.isEmpty) FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand),
+          onPressed: _start,
+          child: const Text('تحديث', style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+        if (!busy && _message.contains('الإعدادات')) TextButton(
+          onPressed: () => AppUpdater.instance.openInstallSettings(),
+          child: Text('فتح الإعدادات', style: TextStyle(color: brandFill, fontWeight: FontWeight.w800)),
+        ),
+      ],
     );
   }
 }

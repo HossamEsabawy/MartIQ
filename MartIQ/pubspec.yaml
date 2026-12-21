@@ -1,7 +1,7 @@
 name: martiq
 description: Offline inventory and sales assistant for local shops.
 publish_to: 'none'
-version: 3.4.1+226
+version: 3.4.2+227
 environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
@@ -11,6 +11,7 @@ dependencies:
   path: ^1.9.0
   path_provider: ^2.1.4
   intl: ^0.20.2
+  http: ^1.2.0
   shared_preferences: ^2.3.2
   file_picker: ^10.3.10
   share_plus: ^10.1.2
