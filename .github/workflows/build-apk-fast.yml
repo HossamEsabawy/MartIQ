@@ -146,9 +146,10 @@ jobs:
         working-directory: MartIQ
         run: |
           VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: //; s/+.*//')
-          flutter build apk --release --target-platform android-arm64
+          # نسخة عادية (من غير تشفير) بس مع فصل ملف الرموز: الأسماء تفضل مقروءة، والحجم يقل
+          flutter build apk --release --target-platform android-arm64 --split-debug-info=build/symbols-dev
           cp build/app/outputs/flutter-apk/app-release.apk "MartIQ-$VER-arm64-dev.apk"
-          ls -l "MartIQ-$VER-arm64-dev.apk"
+          ls -l "MartIQ-$VER-arm64-dev.apk" build/symbols-dev
 
       - name: Build APK — obfuscated
         if: ${{ inputs.target == 'obb' }}
@@ -164,7 +165,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: MartIQ-dev-apk
-          path: MartIQ/MartIQ-*-arm64-dev.apk
+          path: |
+            MartIQ/MartIQ-*-arm64-dev.apk
+            MartIQ/build/symbols-dev
           if-no-files-found: error
           retention-days: 14
 

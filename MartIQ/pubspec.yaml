@@ -15,7 +15,6 @@ dependencies:
   file_picker: ^10.3.10
   share_plus: ^10.1.2
   crypto: ^3.0.5
-  cupertino_icons: ^1.0.8
   supabase_flutter: ^2.18.5
   appflowy_editor:
     path: packages/appflowy_editor
