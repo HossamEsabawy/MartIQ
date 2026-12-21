@@ -4541,11 +4541,7 @@ class AccountStore {
     stockServer = prefs.getBool(accountScopedKey('stock_server')) ?? false;
     codes4Only.value = prefs.getBool(accountScopedKey('codes4_only')) ?? false;
     try { currencySymbol.value = prefs.getString(accountScopedKey('currency')) ?? 'ج.م'; } catch (_) {}
-    if (!signedIn) {
-      // مفيش حساب داخل: أي ملف بيانات حساب قديم على الجهاز يتمسح (الخروج مات في نصه مثلًا)
-      await ShopDb.instance.sweepAccountFiles();
-      return;
-    }
+    if (!signedIn) return;
     if (account == null) {
       account = ShopAccount(username: _sessionEmail, shopName: _sessionEmail, passwordHash: '', salt: '', iterations: 1);
     }
@@ -4557,8 +4553,18 @@ class AccountStore {
     final live = cloudReady ? (Supabase.instance.client.auth.currentUser?.email ?? '') : '';
     final email = live.isNotEmpty ? live.trim() : (account?.username ?? '');
     if (email.isEmpty) return;
-    _sessionEmail = email;
+    final uid = cloudReady ? (Supabase.instance.client.auth.currentUser?.id ?? '') : '';
     final prefs = await SharedPreferences.getInstance();
+    if (uid.isNotEmpty) {
+      final stored = prefs.getString('account_uid') ?? '';
+      // حساب تاني على نفس الجهاز: بيانات الحساب القديم تتمسح قبل أي قراءة
+      if (stored.isNotEmpty && stored != uid) {
+        logIt('MartIQ session: different account on this device, wiping local data');
+        await wipeLocalAccountData();
+      }
+      await prefs.setString('account_uid', uid);
+    }
+    _sessionEmail = email;
     await prefs.setString('session_email', email);
   }
 
@@ -5044,6 +5050,17 @@ class AccountStore {
     logIt('MartIQ session: server says the session is gone');
     // خروج صامت: من غير أي رسالة
     sessionRevokedNotice = '';
+    // الحساب نفسه اتحذف من السيرفر؟ ده حذف حساب مش خروج عادي: كل أثر محلي يتمسح.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final uid = prefs.getString('account_uid') ?? '';
+      if (uid.isNotEmpty && !await accountExistsOnServer(uid)) {
+        logIt('MartIQ session: account is gone from the server, wiping local data');
+        await wipeLocalAccountData();
+      }
+    } catch (e) {
+      logIt('MartIQ session: account check failed: $e');
+    }
     try { await signOut(); } catch (_) {}
   }
 
@@ -5326,8 +5343,8 @@ class AccountStore {
     if (cloudReady) {
       try { await Supabase.instance.client.auth.signOut(scope: SignOutScope.local).timeout(const Duration(seconds: 5)); } catch (_) {}
     }
-    // مفيش أي أثر محلي يفضل: قاعدة البيانات، التفضيلات، التخزين المشفر، ورمز القفل
-    await wipeLocalAccountData();
+    // الخروج بيمسح الجلسة بس — البيانات المحلية تفضل عشان الرجوع يبقى ساهل.
+    // المسح الكامل بيحصل مع حذف الحساب أو لما السيرفر يقول إن الحساب نفسه مش موجود.
     // قفل الحساب بيفضل محفوظ، بس الذاكرة بتتنسى — الدخول الجاي بيتسأل عنه
     PinLock.instance.forgetInMemory();
     _adminLastRows = []; // ما يفضلش محفوظ في الذاكرة قائمة حساب قديم بعد الخروج
@@ -5468,6 +5485,29 @@ Future<void> wipeLocalAccountData() async {
     }
   } catch (e) {
     logIt('MartIQ wipe files: $e');
+  }
+}
+
+/// هل الحساب لسه موجود على السيرفر؟ بيتسأل لما الجلسة تتقفل من غير خروج من المستخدم.
+/// لو مش عارفين نجاوب (نت مقطوع أو خطأ)، بنرجع true عشان ما نمسحش بيانات بالغلط.
+Future<bool> accountExistsOnServer(String uid) async {
+  HttpClient? client;
+  try {
+    client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    final req = await client.postUrl(Uri.parse('$supabaseUrl/rest/v1/rpc/martiq_account_exists'));
+    req.headers.set('apikey', supabaseAnonKey);
+    req.headers.set('Authorization', 'Bearer $supabaseAnonKey');
+    req.headers.set('Content-Type', 'application/json');
+    req.add(utf8.encode(jsonEncode({'p_user': uid})));
+    final res = await req.close().timeout(const Duration(seconds: 12));
+    final body = await utf8.decoder.bind(res).join();
+    if (res.statusCode != 200) return true;
+    return jsonDecode(body) == true;
+  } catch (e) {
+    logIt('MartIQ account exists check: $e');
+    return true;
+  } finally {
+    client?.close(force: true);
   }
 }
 
