@@ -9580,29 +9580,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     );
   }
 
-  /// شريط التجربة المجانية: بيظهر طول ما الوصول بالتجربة، وبينزل بالعكس كل يوم.
-  Widget _trialBanner() {
-    final st = AccountStore.instance;
-    if (!st.inviteTrial || st.inviteBlocked) return const SizedBox.shrink();
-    final d = st.inviteDaysLeft;
-    if (d <= 0) return const SizedBox.shrink();
-    final label = d == 1
-        ? 'باقي يوم واحد في التجربة المجانية'
-        : d == 2
-            ? 'باقي يومان في التجربة المجانية'
-            : (d <= 10 ? 'باقي $d أيام في التجربة المجانية' : 'باقي $d يومًا في التجربة المجانية');
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-      color: softFill,
-      child: Row(children: [
-        Icon(Icons.hourglass_bottom_rounded, color: muted, size: 17),
-        const SizedBox(width: 8),
-        Expanded(child: Text(label, style: TextStyle(color: navy, fontSize: 12.5, fontWeight: FontWeight.w700))),
-      ]),
-    );
-  }
-
   @override Widget build(BuildContext context) => PopScope(
     // الرجوع: الحاسبة الأول، وبعدها أي تاب مش الرئيسية بيرجع للرئيسية،
     // ومن الرئيسية بيقفل التطبيق. الصفحات المفتوحة فوق بتتقفل لوحدها قبل كل ده.
@@ -9653,7 +9630,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     drawer: _sidebar(context),
     body: Stack(children: [ Column(children: [
       if (AccountStore.instance.isFrozen || AccountStore.instance.isDeleted) Container(width: double.infinity, padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10), color: dangerSoft, child: Row(children: [Icon(AccountStore.instance.isDeleted ? Icons.block : Icons.pause_circle_outline, color: danger, size: 18), SizedBox(width: 8), Expanded(child: Text(AccountStore.instance.isDeleted ? 'تم حذف هذا الحساب. لن تتمكن من إضافة أو تعديل أي شيء.' : 'تم إيقاف حسابك مؤقت. لن تتمكن من الإضافة أو التعديل حتى يعود الحساب.', style: TextStyle(color: navy, fontSize: 12.5, fontWeight: FontWeight.w700)))])),
-      _trialBanner(),
       // مساحة تحت كل الصفحات بارتفاع زرار الحاسبة، فالزرار يقف في شريط فاضي
       // وميغطيش أي كارت أو صف أو شيبس (المخزون عنده شريط بحث بيتحسب لوحده)
       // التابات بتتسحب بالصباع: الصفحة الحالية بتتحرك، واللي جنبها بتدخل معاها،
