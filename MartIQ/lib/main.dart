@@ -3050,18 +3050,38 @@ class ShopDb {
   Future<void> destroyLocal() async {
     final dir = await getApplicationDocumentsDirectory();
     final target = p.join(dir.path, fileNameFor(_accountKey));
+    final parked = p.join(dir.path, '${fileNameFor(_accountKey).replaceFirst('.db', '')}.other.db');
     try { await _db?.close(); } catch (e) { logIt('MartIQ db close: $e'); }
     _db = null;
-    try {
-      final f = File(target);
-      if (await f.exists()) await f.delete();
-    } catch (e) {
-      logIt('MartIQ db delete: $e');
+    for (final path in [target, parked]) {
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      } catch (e) {
+        logIt('MartIQ db delete: $e');
+      }
     }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('db_migrated_v1');
     } catch (_) {}
+  }
+
+  /// مسح أي ملف بيانات حساب تاني على الجهاز (حساب اتشال أو الخروج مات في نصه).
+  Future<void> sweepAccountFiles() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final files = dir.listSync();
+      for (final f in files) {
+        final name = p.basename(f.path);
+        if (!f.path.endsWith('.db')) continue;
+        final isAccount = RegExp(r'^martiq_[0-9a-f]{16}(\.other)?\.db$').hasMatch(name);
+        if (!isAccount) continue;
+        try { await f.delete(); } catch (e) { logIt('MartIQ db sweep: $e'); }
+      }
+    } catch (e) {
+      logIt('MartIQ db sweep list: $e');
+    }
   }
 
   /// إعادة الفتح على حساب تاني: نفس المسار الوحيد.
@@ -4521,7 +4541,11 @@ class AccountStore {
     stockServer = prefs.getBool(accountScopedKey('stock_server')) ?? false;
     codes4Only.value = prefs.getBool(accountScopedKey('codes4_only')) ?? false;
     try { currencySymbol.value = prefs.getString(accountScopedKey('currency')) ?? 'ج.م'; } catch (_) {}
-    if (!signedIn) return;
+    if (!signedIn) {
+      // مفيش حساب داخل: أي ملف بيانات حساب قديم على الجهاز يتمسح (الخروج مات في نصه مثلًا)
+      await ShopDb.instance.sweepAccountFiles();
+      return;
+    }
     if (account == null) {
       account = ShopAccount(username: _sessionEmail, shopName: _sessionEmail, passwordHash: '', salt: '', iterations: 1);
     }
@@ -5302,6 +5326,8 @@ class AccountStore {
     if (cloudReady) {
       try { await Supabase.instance.client.auth.signOut(scope: SignOutScope.local).timeout(const Duration(seconds: 5)); } catch (_) {}
     }
+    // مفيش أي أثر محلي يفضل: قاعدة البيانات، التفضيلات، التخزين المشفر، ورمز القفل
+    await wipeLocalAccountData();
     // قفل الحساب بيفضل محفوظ، بس الذاكرة بتتنسى — الدخول الجاي بيتسأل عنه
     PinLock.instance.forgetInMemory();
     _adminLastRows = []; // ما يفضلش محفوظ في الذاكرة قائمة حساب قديم بعد الخروج
@@ -5389,7 +5415,7 @@ class AccountStore {
       logIt('MartIQ delete account: $e');
       throw Exception('لا يمكن حذف الحساب الآن، حاول مرة أخرى');
     }
-    await ShopDb.instance.destroyLocal();
+    await wipeLocalAccountData();
     await signOut();
   }
 
@@ -5413,6 +5439,35 @@ class AccountStore {
   Future<void> _rememberShopName(String name) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(accountScopedKey('shop_name'), name);
+  }
+}
+
+/// مسح كل أثر محلي للحساب: قاعدة البيانات، التفضيلات، التخزين المشفر، رمز القفل.
+/// بيتنادى مع أي خروج أو حذف حساب، وكمان عند فتح التطبيق من غير جلسة (لو الخروج مات في نصه).
+Future<void> wipeLocalAccountData() async {
+  try { await ShopDb.instance.destroyLocal(); } catch (e) { logIt('MartIQ wipe db: $e'); }
+  try {
+    await const FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true)).deleteAll();
+  } catch (e) { logIt('MartIQ wipe secure: $e'); }
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+    // علامة الترحيل تثبت: ملف بيانات قديم ما يترحّلش لحساب جديد
+    await prefs.setBool('db_migrated_v1', true);
+  } catch (e) { logIt('MartIQ wipe prefs: $e'); }
+  try { PinLock.instance.forgetInMemory(); } catch (_) {}
+  try { await ShopDb.instance.sweepAccountFiles(); } catch (e) { logIt('MartIQ wipe sweep: $e'); }
+  // ملفات المستخدم اللي بتطلع في مجلد المستندات (نسخ احتياطية وتصديرات)
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    for (final f in dir.listSync()) {
+      final name = p.basename(f.path);
+      if (!name.startsWith('MartIQ_')) continue;
+      if (!(name.endsWith('.json') || name.endsWith('.csv'))) continue;
+      try { await f.delete(); } catch (e) { logIt('MartIQ wipe file: $e'); }
+    }
+  } catch (e) {
+    logIt('MartIQ wipe files: $e');
   }
 }
 
