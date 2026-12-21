@@ -3776,7 +3776,9 @@ class ShopDb {
     };
   }
 
-  Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = 50}) {
+  /// حجم الدفعة: ٢٠٠ صف — السيرفر بيرد في حوالي ١.٤ ثانية، فالـ٢٠٠٠ صف بتبقى ١٠ دفعات.
+  static const int kPushBatch = 200;
+  Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = kPushBatch}) {
     // products مفتاحه code وملهاش عمود id خالص — الترتيب لازم يبقى على المفتاح الحقيقي
     final key = kSyncKeyColumn[table] ?? 'id';
     // الصفوف المحجوزة في sync_rejects مش بتترفع تاني لحد ما تتعاد يدوي،
@@ -6656,10 +6658,11 @@ class SyncService {
 
   /// تكرار المفتاح الفريد (user_id, local_id) معناه إن العملية اتسجلت خلاص — مش خطأ.
   static bool _isDuplicateError(Object e) {
+    // 23505 أو نص «duplicate key» بس. «already exists» كانت بتخفي أخطاء حقيقية
+    // (زي قيد أو trigger بيرجع نفس النص) وتخلّي صفوف تتحسب متزامنة وهي مش مرفوعة.
     if (e is PostgrestException) {
-      if ('${e.code ?? ''}' == '23505') return true;
-      final m = '${e.message}'.toLowerCase();
-      return m.contains('duplicate key') || m.contains('already exists');
+      if ('${e.code ?? ''}'.trim() == '23505') return true;
+      return '${e.message}'.toLowerCase().contains('duplicate key');
     }
     final m = '$e'.toLowerCase();
     return m.contains('duplicate key') || m.contains('23505');
@@ -6782,13 +6785,19 @@ class SyncService {
     try {
       final db = ShopDb.instance;
       await db.ensureSyncIds();
-      // النسبة الحقيقية: إجمالي المعلّق في الطابور مقابل اللي اترفع في اللفة
-      // (والسلسلة بتكمل على نفس الإجمالي، مش على الدفعة)
-      if (_chainedRuns == 0) {
-        _progressTotal = await pendingCount();
+      // النسبة تراكمية: بتتحسب من المعلّق فعليًا (الإجمالي − المعلّق)، ومبتنزلش
+      // حتى لو اللفة اللي فاتت فشلت أو ما سلسلتش.
+      final pendingNow = await pendingCount();
+      if (pendingNow <= 0) {
+        _progressTotal = 0;
         _progressDone = 0;
+        progress.value = 1;
+      } else {
+        if (_progressTotal < pendingNow) _progressTotal = pendingNow;
+        final doneSoFar = _progressTotal - pendingNow;
+        if (doneSoFar > _progressDone) _progressDone = doneSoFar;
+        _bumpProgress();
       }
-      progress.value = _progressTotal <= 0 ? 1 : (_progressDone / _progressTotal).clamp(0.0, 1.0);
       final prefs = await SharedPreferences.getInstance();
       final client = Supabase.instance.client;
 
@@ -6941,15 +6950,23 @@ class SyncService {
             if (_isDuplicateError(e) && table == 'products') {
               // الصف موجود على السيرفر بمعرف تاني لنفس الكود: ناخد معرف السيرفر محلي
               // عشان الصف مايتعادش كل مزامنة
+              var adopted = '';
               try {
                 final found = await client.from('products').select('id').eq('user_id', user.id).eq('code', '${row['code']}').maybeSingle();
-                final sid = '${found?['id'] ?? ''}'.trim();
-                if (sid.isNotEmpty) {
-                  await db.db.update('products', {'sync_id': sid}, where: 'code = ?', whereArgs: ['${row['code']}']);
+                adopted = '${found?['id'] ?? ''}'.trim();
+                if (adopted.isNotEmpty) {
+                  await db.db.update('products', {'sync_id': adopted}, where: 'code = ?', whereArgs: ['${row['code']}']);
                   logIt('MartIQ sync: adopted server product id');
                 }
               } catch (err) {
                 logIt('MartIQ sync: product id adopt failed: $err');
+              }
+              if (adopted.isEmpty) {
+                // مفيش صف على السيرفر بنفس الكود: ده مش تكرار حقيقي، والصف مينفعش
+                // يتعلّم متزامن وهو مش مرفوع. بيتحجز في «السطور المرفوضة» بدل ما يختفي.
+                logIt('MartIQ sync: duplicate on products with no server row, quarantined');
+                await db.recordReject(table: table, row: row, serverCode: _serverCode(e), message: _serverMessage(e, table: table));
+                continue;
               }
             } else if (_isServerTimeout(e)) {
               // مهلة من الخادم على الصف نفسه (statement timeout): مش رفض ومش قطع نت —
@@ -7205,9 +7222,9 @@ class SyncService {
           : 'تمت المزامنة، لا توجد تغييرات محلية للرفع';
       // كل لفة بترفع دفعة محدودة لكل جدول: لو الدفعة كانت مليانة يبقى فيه باقي،
       // فبنكمّل لفة تانية بعد لحظتين بدل ما الطابور يستنى الدورة الجاية.
-      if (_pushedRows >= 50 && _chainedRuns < 20) {
+      if (_pushedRows >= ShopDb.kPushBatch && _chainedRuns < 40) {
         _chainedRuns++;
-        Future<void>.delayed(const Duration(seconds: 2), () { unawaited(syncNow()); });
+        Future<void>.delayed(const Duration(milliseconds: 300), () { unawaited(syncNow()); });
       } else {
         _chainedRuns = 0;
         _progressTotal = 0;
