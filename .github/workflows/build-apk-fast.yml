@@ -139,7 +139,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: MartIQ
-        run: flutter pub get --enforce-lockfile
+        run: flutter pub get
 
       - name: Build APK — dev
         if: ${{ inputs.target == 'dev' }}

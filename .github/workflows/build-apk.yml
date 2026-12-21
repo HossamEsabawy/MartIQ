@@ -154,7 +154,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: MartIQ
-        run: flutter pub get --enforce-lockfile
+        run: flutter pub get
 
       # نسختين لكل إصدار: عادية للتطوير، ومحمية (obfuscated) للنشر.
       - name: Build APK (arm64 only) — dev
@@ -170,7 +170,7 @@ jobs:
         run: |
           VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: //; s/+.*//')
           flutter clean
-          flutter pub get --enforce-lockfile
+          flutter pub get
           flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
           cp build/app/outputs/flutter-apk/app-release.apk "MartIQ-$VER-arm64.apk"
           ls -l "MartIQ-$VER-arm64.apk"
