@@ -6875,6 +6875,9 @@ class SyncService {
             logIt('MartIQ sync: returns pre-check failed: $e');
           }
         }
+        // ١) بناء طلبات الدفعة كلها الأول (نفس بناء الصف الواحد بالحرف)
+        final prepared = <Map<String, Object?>>[];
+        final payloads = <Map<String, dynamic>>[];
         for (final row in rows) {
           if (table == 'returns' && salesPending && '${row['kind']}' != 'purchase') {
             // مردود البيع مستني مبيعته ترفع: الصف يتخطى (يفضل معلّق) وما يوقفش مردودات الشراء بعده
@@ -6989,6 +6992,31 @@ class SyncService {
             done.add('${row['sync_id']}');
             continue;
           }
+          prepared.add(row);
+          payloads.add(payload);
+        }
+        // ٢) إرسال الدفعة كلها في طلب واحد: طلب لكل صف كان بيخلي ٢٠٠٠ صف
+        // يعني ٢٠٠٠ رحلة شبكة. الدفعة الواحدة بتاخد حوالي ثانية ونص.
+        var bulkOk = false;
+        if (payloads.isNotEmpty) {
+          try {
+            if (table == 'products') {
+              await withRetry(() => client.from(table).upsert(payloads, onConflict: 'user_id,code').timeout(const Duration(seconds: 45)));
+            } else {
+              await withRetry(() => client.from(table).upsert(payloads).timeout(const Duration(seconds: 45)));
+            }
+            bulkOk = true;
+          } catch (e) {
+            logIt('MartIQ sync: bulk push $table failed, falling back to row by row: $e');
+          }
+        }
+        if (bulkOk) {
+          for (final r in prepared) { done.add('${r['sync_id']}'); }
+        } else {
+        // ٣) الدفعة فشلت: صف صف عشان نصنّف كل صف ونعرف سببه
+        for (var pi = 0; pi < payloads.length; pi++) {
+          final row = prepared[pi];
+          final payload = payloads[pi];
           try {
             // الأصناف بتتصادم على (user_id, code): لو الجهاز عنده sync_id مختلف لنفس الكود
             // كانت بترجع 409 وتتعاد كل مزامنة من غير ما تخلص
@@ -7152,6 +7180,7 @@ class SyncService {
             }
           }
           done.add('${row['sync_id']}');
+        }
         }
         await db.markSynced(table, done);
         _pushedRows += done.length;
