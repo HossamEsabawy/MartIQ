@@ -3976,6 +3976,10 @@ class ShopDb {
               final item = Map<String, Object?>.from(row.map((k, v) => MapEntry(k.toString(), v)));
               // حركات المخزون الجاية من نسخة احتياطية متطبقة أصلاً: منخليش السيرفر يخصمها تاني
               if (table == 'stock_moves') item['restored'] = 1;
+              // أي صف جاي من ملف لازم يترفع للحساب الحالي: قيمة dirty اللي في الملف مش مرجع
+              // (نسخة من جهاز متزامن بتبقى dirty = 0، فالصفوف كانت بتدخل من غير ما تترفع أبدًا)
+              item['dirty'] = 1;
+              if ('${item['sync_id'] ?? ''}'.trim().isEmpty) item['sync_id'] = newUuid();
               await txn.insert(table, item, conflictAlgorithm: ConflictAlgorithm.replace);
             }
           }
@@ -6247,6 +6251,7 @@ class SyncService {
   static String lastResultMessage = '';
   static int _pushedRows = 0;
   static int _pulledRows = 0;
+  static int _chainedRuns = 0;
   /// آخر سبب حقيقي للفشل — بنحفظه عشان يبان للمستخدم وينسخه ويبعته.
   static String lastErrorDetail = '';
 
@@ -7129,6 +7134,14 @@ class SyncService {
       lastResultMessage = _pushedRows > 0
           ? 'تمت المزامنة — رُفع $_pushedRows صف ونزل $_pulledRows'
           : 'تمت المزامنة — مفيش تغييرات محلية للرفع';
+      // كل لفة بترفع دفعة محدودة لكل جدول: لو الدفعة كانت مليانة يبقى فيه باقي،
+      // فبنكمّل لفة تانية بعد لحظتين بدل ما الطابور يستنى الدورة الجاية.
+      if (_pushedRows >= 50 && _chainedRuns < 20) {
+        _chainedRuns++;
+        Future<void>.delayed(const Duration(seconds: 2), () { unawaited(syncNow()); });
+      } else {
+        _chainedRuns = 0;
+      }
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
