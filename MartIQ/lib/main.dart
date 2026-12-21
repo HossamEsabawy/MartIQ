@@ -3974,6 +3974,9 @@ class ShopDb {
     // فحص القيم قبل أي كتابة: ملف فيه قيمة مش منطقية مايلمسش الداتابيز خالص
     final badValue = backupValueError(data);
     if (badValue != null) throw Exception(badValue);
+    // اسم الجدول اللي وقفت عنده الاستعادة: بيتحط في نص الخطأ عشان التشخيص يبقى من أول مرة
+    var restoreTable = '';
+    try {
     await db.transaction((txn) async {
       await txn.delete('sales'); await txn.delete('stock_moves'); await txn.delete('expenses'); await txn.delete('products');
       // ملفات قديمة ملهاش 'returns' أو حسابات العملاء والموردين — بنسيب اللي على الجهاز زي ما هو في الحالة دي
@@ -3985,6 +3988,7 @@ class ShopDb {
       onProgress?.call(0.15);
       var tablesDone = 0;
       for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products']) {
+        restoreTable = table;
         final values = data[table];
         if (values is List) {
           // أعمدة الجدول على الجهاز: أي عمود في الملف مش موجود هنا بيتشال، بدل ما صف واحد
@@ -4014,6 +4018,9 @@ class ShopDb {
       onProgress?.call(0.82);
       await ensureOrderNumbers(txn);
     });
+    } catch (e) {
+      throw Exception('[${restoreTable.isEmpty ? 'بداية' : restoreTable}] $e');
+    }
     // العدد الحقيقي على الجهاز بعد الاستعادة — مش طول القائمة اللي في الملف
     final counts = <String, int>{};
     final short = <String>[];
@@ -9764,7 +9771,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     } catch (e) {
       logIt('MartIQ restore: $e');
       if (mounted) {
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, title: const Text('لم تكتمل الاستعادة'), content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))]));
+        // نص الخطأ التقني بيتنسخ بالزرار عشان أي فشل يتشخّص من أول مرة
+        final detail = e.toString();
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+          backgroundColor: card,
+          title: const Text('لم تكتمل الاستعادة'),
+          content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: detail));
+                if (ctx.mounted) Navigator.pop(ctx);
+                _msg('تم نسخ التفاصيل');
+              },
+              child: const Text('نسخ التفاصيل'),
+            ),
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+          ],
+        ));
       }
     } finally {
       // المزامنة ترجع تشتغل في كل الحالات، حتى لو الاستعادة فشلت
