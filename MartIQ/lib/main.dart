@@ -14829,7 +14829,16 @@ class _UsageGuidePageState extends State<UsageGuidePage> {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: () => setState(() => _openSections.contains(i) ? _openSections.remove(i) : _openSections.add(i)),
+          // قسم واحد مفتوح بس: فتح قسم بيقفل اللي قبله، والضغط على المفتوح بيقفله
+          onTap: () => setState(() {
+            if (_openSections.contains(i)) {
+              _openSections.clear();
+            } else {
+              _openSections
+                ..clear()
+                ..add(i);
+            }
+          }),
           child: Container(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: open ? brandFill : line)),
