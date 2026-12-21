@@ -15382,7 +15382,7 @@ class _NotesListPageState extends State<NotesListPage> {
     final shown = _shown;
     return Scaffold(
       backgroundColor: bg,
-      appBar: AppBar(title: const Text('نظّم معاملاتك'), backgroundColor: bg, foregroundColor: navy, elevation: 0),
+      appBar: AppBar(title: const Text('نظّم معاملاتك')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openNote(null),
         backgroundColor: brandFill,
@@ -15708,10 +15708,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(
-          backgroundColor: bg,
-          foregroundColor: navy,
-          elevation: 0,
-          title: const Text('ملاحظة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          title: const Text('ملاحظة'),
           actions: [
             IconButton(onPressed: _confirmDelete, icon: const Icon(Icons.delete_outline), color: const Color(0xFFC0392B), tooltip: 'حذف'),
           ],
