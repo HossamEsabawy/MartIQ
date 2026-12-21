@@ -15580,9 +15580,18 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   /// بعد أي تنسيق: المؤشر بيتحط بعد الكلمة المتنسّقة والتركيز يرجع للمحرر،
   /// عشان الكتابة تكمّل عادي وما تتعلقش جوه النص.
   void _afterFormat(af.Selection sel) {
-    _editor.selection = af.Selection.collapsed(sel.end);
-    _lastSelection = _editor.selection;
-    _editorFocus.requestFocus();
+    final collapsed = af.Selection.collapsed(sel.end);
+    _editor.selection = collapsed;
+    _lastSelection = collapsed;
+    if (!_editorFocus.hasFocus) {
+      _editorFocus.requestFocus();
+      // بعد ما التركيز يرجع، بنأكد التحديد تاني عشان خدمة النص ما تفضلش على التحديد القديم
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _editor.selection = collapsed;
+        _lastSelection = collapsed;
+      });
+    }
   }
 
   Future<void> _toggleAttr(String key) async {
@@ -15739,7 +15748,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     }
     final node = _editor.getNodeAtPath(tp);
     if (node == null) return;
-    final txn = _editor.transaction..updateNode(node, {'align': align});
+    // لازم ندمج مع الأعمدة الموجودة، لأن updateNode بيستبدل خريطة الصفات بالكامل
+    final txn = _editor.transaction..updateNode(node, {...node.attributes, 'align': align});
     _editor.apply(txn);
     setState(() {});
   }
@@ -15784,7 +15794,8 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     for (var c = 0; c < cols; c++) {
       t.setColWidth(c, c == colPos ? target : restW, transaction: txn, force: true);
     }
-    _editor.apply(txn);
+    await _editor.apply(txn);
+    _editorFocus.requestFocus();
     setState(() {});
   }
 
@@ -15887,14 +15898,15 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
 
   Widget _toolButton(IconData icon, String label, VoidCallback onTap) => Padding(
     padding: const EdgeInsets.only(left: 6),
-    child: Material(
-      color: softFill,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+    child: Focus(
+      canRequestFocus: false,
+      descendantsAreFocusable: false,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: softFill, borderRadius: BorderRadius.circular(10)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 17, color: navy),
             if (label.isNotEmpty) ...[const SizedBox(width: 4), Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: navy))],
@@ -16009,9 +16021,15 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               focusNode: _editorFocus,
               blockWrapper: (context, {required af.Node node, required Widget child}) {
                 if (node.type != 'table') return child;
-                final a = '${node.attributes['align'] ?? 'right'}';
-                final align = a == 'center' ? Alignment.center : (a == 'left' ? Alignment.centerLeft : Alignment.centerRight);
-                return Align(alignment: align, child: child);
+                // بنسمع لتغييرات العقدة نفسها عشان تغيير المحاذاة يتعرض فورًا
+                return ListenableBuilder(
+                  listenable: node,
+                  builder: (_, __) {
+                    final a = '${node.attributes['align'] ?? 'right'}';
+                    final align = a == 'center' ? Alignment.center : (a == 'left' ? Alignment.centerLeft : Alignment.centerRight);
+                    return Align(alignment: align, child: child);
+                  },
+                );
               },
             );
             }),
