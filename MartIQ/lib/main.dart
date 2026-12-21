@@ -3987,15 +3987,21 @@ class ShopDb {
       for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products']) {
         final values = data[table];
         if (values is List) {
+          // أعمدة الجدول على الجهاز: أي عمود في الملف مش موجود هنا بيتشال، بدل ما صف واحد
+          // يوقّع الاستعادة كلها (كان كده مع source_products اللي مالوش عمود sync_id).
+          final cols = await txn.rawQuery('PRAGMA table_info($table)');
+          final allowed = cols.map((c) => '${c['name']}').toSet();
+          final hasSyncId = allowed.contains('sync_id');
           for (final row in values) {
             if (row is Map) {
               final item = Map<String, Object?>.from(row.map((k, v) => MapEntry(k.toString(), v)));
+              item.removeWhere((k, _) => !allowed.contains(k));
               // حركات المخزون الجاية من نسخة احتياطية متطبقة أصلاً: منخليش السيرفر يخصمها تاني
-              if (table == 'stock_moves') item['restored'] = 1;
+              if (table == 'stock_moves' && allowed.contains('restored')) item['restored'] = 1;
               // أي صف جاي من ملف لازم يترفع للحساب الحالي: قيمة dirty اللي في الملف مش مرجع
               // (نسخة من جهاز متزامن بتبقى dirty = 0، فالصفوف كانت بتدخل من غير ما تترفع أبدًا)
-              item['dirty'] = 1;
-              if ('${item['sync_id'] ?? ''}'.trim().isEmpty) item['sync_id'] = newUuid();
+              if (allowed.contains('dirty')) item['dirty'] = 1;
+              if (hasSyncId && '${item['sync_id'] ?? ''}'.trim().isEmpty) item['sync_id'] = newUuid();
               await txn.insert(table, item, conflictAlgorithm: ConflictAlgorithm.replace);
             }
           }
