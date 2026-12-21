@@ -349,8 +349,8 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.4.2';
-const int appBuildNumber = 227;
+const appVersion = '3.4.3';
+const int appBuildNumber = 228;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
 const commonPasswords = <String>{
@@ -16064,6 +16064,7 @@ class AppReleaseInfo {
     required this.versionName,
     required this.versionCode,
     required this.apkUrl,
+    required this.apkUrls,
     required this.sha256,
     required this.sizeBytes,
     required this.notes,
@@ -16071,6 +16072,7 @@ class AppReleaseInfo {
   final String versionName;
   final int versionCode;
   final String apkUrl;
+  final List<String> apkUrls;
   final String sha256;
   final int sizeBytes;
   final String notes;
@@ -16103,15 +16105,20 @@ class AppUpdater {
       if (rows is! List || rows.isEmpty) return null;
       final r = Map<String, dynamic>.from(rows.first as Map);
       final code = (r['version_code'] as num?)?.toInt() ?? 0;
+      final rawParts = r['apk_urls'];
+      final parts = <String>[
+        if (rawParts is List) ...rawParts.map((e) => '$e').where((e) => e.trim().isNotEmpty),
+      ];
       final info = AppReleaseInfo(
         versionName: '${r['version_name'] ?? ''}',
         versionCode: code,
         apkUrl: '${r['apk_url'] ?? ''}',
+        apkUrls: parts,
         sha256: '${r['sha256'] ?? ''}',
         sizeBytes: (r['size_bytes'] as num?)?.toInt() ?? 0,
         notes: '${r['notes'] ?? ''}',
       );
-      if (code <= appBuildNumber || info.apkUrl.isEmpty) {
+      if (code <= appBuildNumber || (info.apkUrl.isEmpty && info.apkUrls.isEmpty)) {
         available.value = null;
         return null;
       }
@@ -16151,17 +16158,23 @@ class AppUpdater {
       final file = File(p.join(dir.path, 'MartIQ-${info.versionName}.apk'));
       if (await file.exists()) await file.delete();
 
+      final urls = info.apkUrls.isNotEmpty ? info.apkUrls : [info.apkUrl];
       final client = http.Client();
       try {
-        final resp = await client.send(http.Request('GET', Uri.parse(info.apkUrl)));
-        if (resp.statusCode != 200) return 'تعذّر تنزيل التحديث (${resp.statusCode})';
-        final total = info.sizeBytes > 0 ? info.sizeBytes : (resp.contentLength ?? 0);
-        var received = 0;
         final sink = file.openWrite();
-        await for (final chunk in resp.stream) {
-          sink.add(chunk);
-          received += chunk.length;
-          if (total > 0 && onProgress != null) onProgress(received / total);
+        var received = 0;
+        final total = info.sizeBytes > 0 ? info.sizeBytes : 0;
+        for (final u in urls) {
+          final resp = await client.send(http.Request('GET', Uri.parse(u)));
+          if (resp.statusCode != 200) {
+            await sink.close();
+            return 'تعذّر تنزيل التحديث (${resp.statusCode})';
+          }
+          await for (final chunk in resp.stream) {
+            sink.add(chunk);
+            received += chunk.length;
+            if (total > 0 && onProgress != null) onProgress(received / total);
+          }
         }
         await sink.flush();
         await sink.close();
