@@ -1926,7 +1926,7 @@ String friendlyError(Object e) {
     'retryablefetch', 'dns', 'offline',
   ];
   if (netSigns.any(m.contains)) {
-    return 'الاتصال بالإنترنت ضعيف الآن. حاول بعد قليل، وإن استمرت المشكلة فتحقق من الاتصال';
+    return 'الاتصال بالإنترنت ضعيف حاليًا. يرجى المحاولة بعد قليل، وإن استمرت المشكلة فتحقق من الاتصال';
   }
   if (m.contains('already registered') || m.contains('already been registered') || m.contains('user already exists')) {
     return 'هذا البريد مسجل من قبل، جرب تسجيل الدخول';
@@ -1936,7 +1936,7 @@ String friendlyError(Object e) {
   }
   if (m.contains('invalid login credentials')) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
   if (m.contains('invalid format') || m.contains('unable to validate email')) return 'هذا البريد الإلكتروني غير صحيح، راجع كتابته';
-  if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، حاول بعد قليل';
+  if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، يرجى المحاولة بعد قليل';
   if (m.contains('email not confirmed')) return 'البريد الإلكتروني غير مؤكد. اكتب الكود الذي وصلك على بريدك';
   if (m.contains('same_password') || m.contains('should be different from the old password') || m.contains('different from the old')) {
     return 'لا يمكن استخدام كلمة مرور قديمة';
@@ -4320,7 +4320,7 @@ class SupabaseAuthRepository implements AuthRepository {
     if (m.contains('invalid login credentials')) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
     if (m.contains('invalid format') || m.contains('unable to validate email')) return 'هذا البريد الإلكتروني غير صحيح، راجع كتابته';
     if (m.contains('email not confirmed')) return 'يجب تأكيد بريدك الإلكتروني قبل المتابعة';
-    if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، حاول بعد قليل';
+    if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، يرجى المحاولة بعد قليل';
     if (m.contains('user already registered') || m.contains('already been registered')) return 'اسم المستخدم مستخدم بالفعل';
     if (m.contains('same_password') || m.contains('should be different from the old password') || m.contains('different from the old')) {
       return 'لا يمكن استخدام كلمة مرور قديمة';
@@ -6748,12 +6748,12 @@ class SyncService {
   static DateTime? lastSuccessAt;
 
   static Future<String?> syncNow() async {
-    if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، حاول بعد لحظات'; return null; }
+    if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، يرجى المحاولة بعد قليل'; return null; }
     if (running) {
       // حماية من لفة عالقة: لو اللفة الحالية عدّت دقيقتين من غير ما تخلص، بنعتبرها ماتت ونبدأ من جديد.
       final started = _runStartedAt;
       final stale = started == null || DateTime.now().difference(started) > const Duration(minutes: 2);
-      if (!stale) { lastResultMessage = 'المزامنة شغالة بالفعل'; return null; }
+      if (!stale) { lastResultMessage = 'المزامنة قيد التنفيذ بالفعل'; return null; }
       logIt('MartIQ sync: stale run detected, starting a fresh one');
       running = false;
       _runStartedAt = null;
@@ -7109,7 +7109,7 @@ class SyncService {
           logIt('MartIQ sync: pending full pull failed (try $tries): ${failed.join(', ')}');
           if (tries < 5) {
             await _stampSyncLabel();
-            return 'لم تكتمل المزامنة، حاول بعد قليل';
+            return 'لم تكتمل المزامنة، يرجى المحاولة بعد قليل';
           }
           logIt('MartIQ sync: giving up on the full pull, pushing anyway');
           await prefs.setBool(accountScopedKey('pending_full_pull'), false);
@@ -7185,24 +7185,24 @@ class SyncService {
       }
       if (accessGone) {
         logIt('MartIQ sync: access gate closed the run');
-        lastResultMessage = 'المزامنة متوقفة لحد ما يتم تفعيل الحساب';
+        lastResultMessage = 'المزامنة متوقفة حتى يتم تفعيل الحساب';
         return null;
       }
       if (sessionGone) {
         logIt('MartIQ sync: session ended, asking for login');
-        lastResultMessage = 'انتهت الجلسة، سجّل الدخول مرة أخرى';
+        lastResultMessage = 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى';
         return null;
       }
       if (failed.isNotEmpty) {
         logIt('MartIQ sync failed tables: ${failed.join(', ')}');
-        return 'لم تكتمل المزامنة، حاول بعد قليل';
+        return 'لم تكتمل المزامنة، يرجى المحاولة بعد قليل';
       }
       // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
       unawaited(syncDevicesRegistry());
       lastSuccessAt = DateTime.now();
       lastResultMessage = _pushedRows > 0
-          ? 'تمت المزامنة — رُفع $_pushedRows صف ونزل $_pulledRows'
-          : 'تمت المزامنة — مفيش تغييرات محلية للرفع';
+          ? 'تمت المزامنة، تم رفع $_pushedRows صف وتنزيل $_pulledRows صف'
+          : 'تمت المزامنة، لا توجد تغييرات محلية للرفع';
       // كل لفة بترفع دفعة محدودة لكل جدول: لو الدفعة كانت مليانة يبقى فيه باقي،
       // فبنكمّل لفة تانية بعد لحظتين بدل ما الطابور يستنى الدورة الجاية.
       if (_pushedRows >= 50 && _chainedRuns < 20) {
@@ -9900,7 +9900,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
                 if (err != null) _showSyncError();
               },
               subtitle: syncing
-                  ? (SyncService.lastResultMessage.isEmpty ? 'بترفع التغييرات المحلية…' : SyncService.lastResultMessage)
+                  ? (SyncService.lastResultMessage.isEmpty ? 'جارٍ رفع التغييرات المحلية…' : SyncService.lastResultMessage)
                   : (SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
               trailing: syncing ? const SyncProgressRing() : null,
             ),
