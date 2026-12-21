@@ -9596,7 +9596,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       color: softFill,
       child: Row(children: [
-        const Icon(Icons.hourglass_bottom_rounded, color: muted, size: 17),
+        Icon(Icons.hourglass_bottom_rounded, color: muted, size: 17),
         const SizedBox(width: 8),
         Expanded(child: Text(label, style: TextStyle(color: navy, fontSize: 12.5, fontWeight: FontWeight.w700))),
       ]),
