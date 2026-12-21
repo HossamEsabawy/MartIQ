@@ -6252,6 +6252,34 @@ class SyncService {
   static int _pushedRows = 0;
   static int _pulledRows = 0;
   static int _chainedRuns = 0;
+  /// تقدّم المزامنة الحقيقي (من ٠ لـ١) — محسوب من عدد الصفوف المعلّقة فعلًا.
+  static final ValueNotifier<double> progress = ValueNotifier<double>(1);
+  /// مزامنة شغالة دلوقتي؟ الكارت بيرسم الدايرة على أساسها.
+  static final ValueNotifier<bool> isRunning = ValueNotifier<bool>(false);
+  static int _progressTotal = 0;
+  static int _progressDone = 0;
+
+  /// عدد الصفوف المعلّقة (محتاجة رفع) في كل الجداول.
+  static Future<int> pendingCount() async {
+    var total = 0;
+    for (final table in ShopDb.syncTables) {
+      try {
+        final rows = await ShopDb.instance.db.rawQuery(
+          'SELECT COUNT(*) AS c FROM $table WHERE dirty = 1 AND sync_id NOT IN (SELECT sync_id FROM sync_rejects)');
+        total += (((rows.first['c'] as num?) ?? 0)).toInt();
+      } catch (_) {}
+    }
+    return total;
+  }
+
+  static void _bumpProgress() {
+    if (_progressTotal <= 0) {
+      progress.value = 1;
+      return;
+    }
+    final v = _progressDone / _progressTotal;
+    progress.value = v.clamp(0.0, 1.0);
+  }
   /// آخر سبب حقيقي للفشل — بنحفظه عشان يبان للمستخدم وينسخه ويبعته.
   static String lastErrorDetail = '';
 
@@ -6715,6 +6743,7 @@ class SyncService {
     }
     running = true;
     _runStartedAt = DateTime.now();
+    isRunning.value = true;
     lastErrorDetail = '';
     lastResultMessage = '';
     _pushedRows = 0;
@@ -6722,6 +6751,13 @@ class SyncService {
     try {
       final db = ShopDb.instance;
       await db.ensureSyncIds();
+      // النسبة الحقيقية: إجمالي المعلّق في الطابور مقابل اللي اترفع في اللفة
+      // (والسلسلة بتكمل على نفس الإجمالي، مش على الدفعة)
+      if (_chainedRuns == 0) {
+        _progressTotal = await pendingCount();
+        _progressDone = 0;
+      }
+      progress.value = _progressTotal <= 0 ? 1 : (_progressDone / _progressTotal).clamp(0.0, 1.0);
       final prefs = await SharedPreferences.getInstance();
       final client = Supabase.instance.client;
 
@@ -7010,6 +7046,8 @@ class SyncService {
         }
         await db.markSynced(table, done);
         _pushedRows += done.length;
+        _progressDone += done.length;
+        _bumpProgress();
         } catch (e) {
           // جدول واحد بيفشل ميعطلش باقي المزامنة
           logIt('MartIQ push $table failed: $e');
@@ -7141,6 +7179,9 @@ class SyncService {
         Future<void>.delayed(const Duration(seconds: 2), () { unawaited(syncNow()); });
       } else {
         _chainedRuns = 0;
+        _progressTotal = 0;
+        _progressDone = 0;
+        progress.value = 1;
       }
       return null;
     } catch (e) {
@@ -7151,6 +7192,7 @@ class SyncService {
     } finally {
       running = false;
       _runStartedAt = null;
+      isRunning.value = false;
       // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
       startRealtimeWatch();
       startPullTick();
