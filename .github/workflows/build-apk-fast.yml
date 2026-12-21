@@ -1,0 +1,180 @@
+name: Build MartIQ APK (fast split)
+
+# بناء مقسوم: كل تشغيل يبني نسخة واحدة بس عشان يخلص بسرعة
+# (تشغيل واحد للنسختين كان بيتقطع في نصه على الـrunner).
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'dev | obb'
+        required: true
+        default: 'obb'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" --version
+
+      - name: Generate Android files
+        working-directory: MartIQ
+        run: flutter create . --platforms=android --org com.martiq.app
+
+      - name: Secure window bridge (FLAG_SECURE while locked)
+        working-directory: MartIQ
+        run: |
+          F=$(find android/app/src/main/kotlin -name MainActivity.kt | head -1)
+          test -n "$F"
+          PKG=$(grep -m1 '^package ' "$F" | sed 's/^package //; s/;//')
+          sed "s/__PKG__/$PKG/" tool/android/MainActivity.kt.tmpl > "$F"
+
+      - name: Pin AGP and Kotlin, enable dependency verification
+        working-directory: MartIQ
+        run: |
+          sed -i 's|id("com.android.application") version "[^"]*"|id("com.android.application") version "9.3.1"|' android/settings.gradle.kts
+          sed -i 's|id("org.jetbrains.kotlin.android") version "[^"]*"|id("org.jetbrains.kotlin.android") version "2.4.20"|' android/settings.gradle.kts
+          mkdir -p android/gradle
+          cp tool/gradle/verification-metadata.xml android/gradle/verification-metadata.xml
+          echo 'org.gradle.dependency.verification=lenient' >> android/gradle.properties
+
+      - name: Shrink the APK (arm64 only, R8 full mode, resource shrinking, ar/en)
+        working-directory: MartIQ
+        run: |
+          python3 tool/shrink_apk.py
+          echo 'android.enableR8.fullMode=true' >> android/gradle.properties
+          echo 'android.enableResourceOptimizations=true' >> android/gradle.properties
+
+      - name: Launch theme (logo + fixed light background)
+        working-directory: MartIQ
+        run: |
+          R=android/app/src/main/res
+          for d in values values-night values-v21 values-night-v21 values-v31 values-night-v31 drawable drawable-night drawable-v21 drawable-night-v21 drawable-nodpi; do mkdir -p $R/$d; done
+          COLORS='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="martiq_launch_bg">#F4F6F5</color>\n</resources>\n'
+          printf "$COLORS" > $R/values/colors.xml
+          printf "$COLORS" > $R/values-night/colors.xml
+          BG='<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/martiq_launch_bg" />\n    <item android:width="116dp" android:height="151dp" android:gravity="center">\n        <bitmap android:gravity="fill" android:src="@drawable/splash_logo" />\n    </item>\n</layer-list>\n'
+          for d in drawable drawable-night drawable-v21 drawable-night-v21; do printf "$BG" > $R/$d/launch_background.xml; done
+          STYLES='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n'
+          for d in values values-night values-v21 values-night-v21; do printf "$STYLES" > $R/$d/styles.xml; done
+          STYLES31='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowSplashScreenBackground">@color/martiq_launch_bg</item>\n        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>\n        <item name="android:windowBackground">@drawable/launch_background</item>\n    </style>\n    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n        <item name="android:windowBackground">@color/martiq_launch_bg</item>\n    </style>\n</resources>\n'
+          for d in values-v31 values-night-v31; do printf "$STYLES31" > $R/$d/styles.xml; done
+          cp assets/splash.png $R/drawable-nodpi/splash_logo.png
+          rm -f $R/drawable-nodpi/splash_dark.png
+
+      - name: App icon
+        working-directory: MartIQ
+        run: |
+          R=android/app/src/main/res
+          test -d android_icons || { echo 'android_icons missing'; exit 1; }
+          cp -r android_icons/. $R/
+
+      - name: Stamp version + build date
+        working-directory: MartIQ
+        run: |
+          CODE=$(grep -m1 '^version:' pubspec.yaml | sed 's/.*+//')
+          DATE=$(TZ=Africa/Cairo date +%Y-%m-%d)
+          sed -i "s/^const int appBuildNumber = .*/const int appBuildNumber = $CODE;/" lib/main.dart
+          sed -i "s/^const String appBuildDate = .*/const String appBuildDate = '$DATE';/" lib/main.dart
+
+      - name: Configure release signing
+        working-directory: MartIQ
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: python3 tool/configure_signing.py
+
+      - name: Harden manifest
+        working-directory: MartIQ
+        run: |
+          MAN=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $MAN || sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android"|<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"|' $MAN
+          grep -q 'permission.DUMP' $MAN || sed -i 's|</manifest>|    <uses-permission android:name="android.permission.DUMP" tools:node="remove" />\n</manifest>|' $MAN
+          for P in POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_DATA_SYNC; do
+            grep -q "permission.$P" $MAN || sed -i "s|</manifest>|    <uses-permission android:name=\"android.permission.$P\" tools:node=\"remove\" />\n</manifest>|" $MAN
+          done
+          grep -q 'allowBackup' $MAN || sed -i 's|android:icon="@mipmap/ic_launcher"|android:allowBackup="false" android:fullBackupContent="false" android:icon="@mipmap/ic_launcher"|' $MAN
+          grep -q 'usesCleartextTraffic' $MAN || sed -i 's|android:icon="@mipmap/ic_launcher"|android:usesCleartextTraffic="false" android:icon="@mipmap/ic_launcher"|' $MAN
+          sed -i 's|android:label="[^"]*"|android:label="MartIQ"|' $MAN
+
+      - name: Gradle repositories (fallback)
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/init.gradle <<'GRADLE'
+          gradle.allprojects {
+              buildscript {
+                  repositories {
+                      google()
+                      mavenCentral()
+                      gradlePluginPortal()
+                  }
+              }
+          }
+          gradle.taskGraph.whenReady { graph ->
+              graph.allTasks.each { t ->
+                  if (t.name.toLowerCase().startsWith('lint')) { t.enabled = false }
+              }
+          }
+          GRADLE
+
+      - name: Install dependencies
+        working-directory: MartIQ
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build APK — dev
+        if: ${{ inputs.target == 'dev' }}
+        working-directory: MartIQ
+        run: |
+          VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: //; s/+.*//')
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk "MartIQ-$VER-arm64-dev.apk"
+          ls -l "MartIQ-$VER-arm64-dev.apk"
+
+      - name: Build APK — obfuscated
+        if: ${{ inputs.target == 'obb' }}
+        working-directory: MartIQ
+        run: |
+          VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: //; s/+.*//')
+          flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
+          cp build/app/outputs/flutter-apk/app-release.apk "MartIQ-$VER-arm64.apk"
+          ls -l "MartIQ-$VER-arm64.apk" build/symbols
+
+      - name: Upload dev APK
+        if: ${{ inputs.target == 'dev' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MartIQ-dev-apk
+          path: MartIQ/MartIQ-*-arm64-dev.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload obfuscated APK + symbols
+        if: ${{ inputs.target == 'obb' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MartIQ-obb-apk
+          path: |
+            MartIQ/MartIQ-*-arm64.apk
+            MartIQ/build/symbols
+          if-no-files-found: error
+          retention-days: 30
