@@ -347,7 +347,7 @@ String nameKey(String v) {
   t = t.replaceAll(RegExp(r'\s+'), ' ');
   return t;
 }
-const appVersion = '3.3.7';
+const appVersion = '3.3.8';
 const int appBuildNumber = 77;
 const String appBuildDate = '2026-12-20';
 const developerName = 'Hossam Elsabawy';
@@ -8560,7 +8560,7 @@ Widget calcFabButton(VoidCallback onTap, {bool? forceLight}) => Tooltip(
   child: GestureDetector(
     onTap: onTap,
     child: Container(
-      width: 56, height: 56,
+      width: kCalcFabSize, height: kCalcFabSize,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         // الوضع العادي: حد رفيع شبه ظل عشان حدود الأيقونة تبان على الخلفية الفاتحة.
@@ -8572,7 +8572,7 @@ Widget calcFabButton(VoidCallback onTap, {bool? forceLight}) => Tooltip(
       child: Image.asset(
         // الوضع العادي: الأيقونة الجديدة. الوضع المظلم: الأيقونة القديمة زي ما هي
         (forceLight ?? (activePalette.value != darkPalette)) ? kCalculatorIconAssetLight : kCalculatorIconAsset,
-        width: 56, height: 56, fit: BoxFit.contain,
+        width: kCalcFabSize, height: kCalcFabSize, fit: BoxFit.contain,
       ),
     ),
   ),
@@ -8944,12 +8944,15 @@ class _ReturnsPageState extends State<ReturnsPage> {
 
 /// مساحة تحت آخر عنصر في أي صفحة فيها زرار الحاسبة: قطر الزرار ٥٦ + المسافة اللي
 /// بيقف بيها فوق اللي تحته ٢٠ = ٧٦. ده أقل مساحة تخلي آخر صف يتزح بالكامل تحت الزرار.
-const double kFabClear = 76;
+const double kFabClear = 92;
 
 /// أيقونة زرار الحاسبة العائم — أيقونة المستخدم زي ما هي، من غير أي تعديل.
-const String kCalculatorIconAsset = 'assets/calc_fab.png';
+/// قطر زرار الحاسبة العائم. كبّرناه عشان يبان.
+const double kCalcFabSize = 68;
+
+const String kCalculatorIconAsset = 'assets/calc_fab_navy.png';
 /// أيقونة زر الحاسبة في الوضع العادي بس.
-const String kCalculatorIconAssetLight = 'assets/calc_fab_light.png';
+const String kCalculatorIconAssetLight = 'assets/calc_fab_white.png';
 
 /// لون التلات أزرار في الرئيسية: سادة، بدون تدرج، في الفاتح والمظلم.
 const Color kHomeActionColor = Color(0xFF2C4A64);
@@ -10738,6 +10741,10 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// صفحة «حول التطبيق»: اللوجو والاسم فوق، وأربع أزرار بعرض الشاشة.
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
+  '3.3.8': [
+    'أيقونة جديدة لزر الحاسبة: بيضاء في الوضع النهاري وكحلية في الوضع الليلي.',
+    'تكبير زر الحاسبة العائم ليظهر بوضوح.',
+  ],
   '3.3.7': [
     'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
     'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ومفيش رسائل معلقة بعد تسجيل الخروج.',
