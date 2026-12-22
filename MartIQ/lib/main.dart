@@ -3954,6 +3954,8 @@ class ShopDb {
     'customers': await db.query('customers'), 'suppliers': await db.query('suppliers'),
     // كتالوج الأصناف كان ناقص من النسخة الاحتياطية فضاع مع أي استرجاع
     'source_products': await db.query('source_products'),
+    // نفس الحكاية للملاحظات: كانت بره النسخة الاحتياطية فكانت بتضيع مع أي استرجاع
+    'notes': await db.query('notes'),
   };
 
   /// بيرجع عدد الصفوف اللي اتحطت لكل جدول، عشان شاشة الاستعادة تعرضه.
@@ -3974,9 +3976,11 @@ class ShopDb {
       if (data['suppliers'] is List) await txn.delete('suppliers');
       // ملف قديم من غير كتالوج أصناف: منمسحش اللي على الجهاز زي باقي الجداول
       if (data['source_products'] is List) await txn.delete('source_products');
+      // ملف قديم من غير ملاحظات: منمسحش اللي على الجهاز زي باقي الجداول
+      if (data['notes'] is List) await txn.delete('notes');
       onProgress?.call(0.15);
       var tablesDone = 0;
-      for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products']) {
+      for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products', 'notes']) {
         final values = data[table];
         if (values is List) {
           for (final row in values) {
@@ -3998,7 +4002,7 @@ class ShopDb {
           }
         }
         tablesDone++;
-        onProgress?.call(0.15 + 0.65 * tablesDone / 8);
+        onProgress?.call(0.15 + 0.65 * tablesDone / 9);
       }
       // نسخة احتياطية قديمة ممكن تبقى من غير أرقام أوردر — جوه نفس المعاملة
       // عشان الاستعادة تبقى كاملة أو مفيش، ومحدش يشوف بيانات نص-نص.
@@ -4035,7 +4039,7 @@ class ShopDb {
 // حدود ملف النسخة الاحتياطية: الحجم قبل فك التشفير، وعدد الصفوف الكلي.
 const int kBackupMaxBytes = 25 * 1024 * 1024;
 const int kBackupMaxRows = 200000;
-const List<String> kBackupTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products'];
+const List<String> kBackupTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products', 'notes'];
 
 /// سقف صفوف لكل جدول: ملف فيه أكتر من كده بيترفض كله.
 const int kTableMaxRows = 20000;
@@ -4050,6 +4054,7 @@ String tableLabelAr(String table) => const {
   'customers': 'العملاء',
   'suppliers': 'الموردين',
   'source_products': 'كتالوج الأصناف',
+  'notes': 'الملاحظات',
 }[table] ?? 'البيانات';
 
 const Set<String> _kRequiredFields = {
@@ -4060,6 +4065,7 @@ const Set<String> _kRequiredFields = {
   'expenses.title',
   'customers.name', 'suppliers.name',
   'source_products.source_code', 'source_products.product_name',
+  'notes.note_key',
 };
 
 /// أرقام مينفعش تكون سالبة: أسعار وتكاليف وإجماليات.
@@ -4084,6 +4090,13 @@ int _textCapFor(String field) {
     case 'note':
     case 'reason':
       return 500;
+    // الملاحظات: المفتاح قصير، ونص الملاحظة ووثيقة المحرر أطول بكتير من ٢٠٠
+    case 'note_key':
+      return 64;
+    case 'plain_text':
+      return 20000;
+    case 'content':
+      return 200000;
     case 'created_at':
     case 'updated_at':
     case 'due_date':
@@ -10270,6 +10283,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       add('customers', 'عميل');
       add('suppliers', 'مورد');
       add('source_products', 'كود في كتالوج الأصناف');
+      add('notes', 'ملاحظة');
       // كل الشاشات (الرئيسية وجداولها) تعيد القراءة فورًا من غير إعادة تشغيل
       bumpDataRevision();
       refreshTick.value++;
