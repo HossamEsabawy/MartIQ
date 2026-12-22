@@ -2283,6 +2283,14 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
 }
 
 const List<String> kSyncTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'notes'];
+/// الكتالوج (مصدري) والباركود على نفس مسار باقي الجداول: دفعة رفع واحدة كل ٥٠٠ صف،
+/// وصفحة سحب ٥٠٠٠ زي DeltaSync — بدل ٥٠ صف وطلب لكل صف.
+const int kCatalogBatch = 500;
+/// صفحة سحب الكتالوج: ١٠٠٠ صف — ده سقف PostgREST نفسه (db-max-rows)،
+/// فأي رقم أكبر بيرجع ١٠٠٠ صف ويخلّي اللفة تفتكر إنها خلصت وتضيّع الباقي.
+const int kCatalogPage = 1000;
+/// كل ٦ دفعات بتتبعت مع بعض (٦ طلبات متوازية) — ٣٠٠٠ صف في أقل من ١٠ ثواني.
+const int kCatalogConcurrency = 6;
 
 /// كل الجداول المحلية اللي «حذف بيانات المحل» بيمسحها — لازم تشمل الكتالوج
 /// والباركود وسجل الرفض كمان، وإلا صفوفهم بتفضل على الجهاز بعد المسح.
@@ -3519,25 +3527,51 @@ class ShopDb {
   }
 
   Future<void> _pushSourceProducts(dynamic client, String userId) async {
-    final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: 50);
-    for (final row in dirtyRows) {
-      // upsert على الدوام مع merge-duplicates: القيد الفريد مش جزئي، والصف المحذوف بيرجع بنفس الطلب
-      final payload = <String, dynamic>{
-        'user_id': userId,
-        'source_code': '${row['source_code']}',
-        'product_name': '${row['product_name']}',
-        'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
-        'deleted': (row['deleted'] as int? ?? 0) == 1,
-      };
-      // صف واحد فاشل ما يوقفش «مصدري»: يتخطى ويفضل معلّق ويتعاد في دورة تانية
-      try {
-        await client.from('source_products').upsert(payload, onConflict: 'user_id,source_code');
-      } catch (e) {
-        logIt('MartIQ source_products row failed: $e');
-        if (SyncService.lastErrorDetail.isEmpty) await SyncService.rememberSyncError('source_products', e);
-        continue;
+    while (true) {
+      final dirtyRows = await db.query('source_products', where: 'dirty = 1', limit: kCatalogBatch * kCatalogConcurrency);
+      if (dirtyRows.isEmpty) break;
+      final chunks = <List<Map<String, Object?>>>[];
+      for (var i = 0; i < dirtyRows.length; i += kCatalogBatch) {
+        chunks.add(dirtyRows.sublist(i, min(i + kCatalogBatch, dirtyRows.length)));
       }
-      await db.update('source_products', {'dirty': 0}, where: 'source_code = ?', whereArgs: ['${row['source_code']}']);
+      var failed = false;
+      for (var i = 0; i < chunks.length; i += kCatalogConcurrency) {
+        final group = chunks.sublist(i, min(i + kCatalogConcurrency, chunks.length));
+        // upsert واحد لكل دفعة على (user_id, source_code)، والدفعات مع بعض في نفس الوقت
+        final results = await Future.wait(group.map((rows) async {
+          final payload = <Map<String, dynamic>>[
+            for (final row in rows)
+              <String, dynamic>{
+                'user_id': userId,
+                'source_code': '${row['source_code']}',
+                'product_name': '${row['product_name']}',
+                'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
+                'deleted': (row['deleted'] as int? ?? 0) == 1,
+              },
+          ];
+          try {
+            await client.from('source_products').upsert(payload, onConflict: 'user_id,source_code');
+            return true;
+          } catch (e) {
+            logIt('MartIQ source_products batch failed: $e');
+            if (SyncService.lastErrorDetail.isEmpty) await SyncService.rememberSyncError('source_products', e);
+            return false;
+          }
+        }));
+        for (var g = 0; g < group.length; g++) {
+          if (!results[g]) {
+            // الدفعة فشلت: صفوفها تفضل dirty وتتعاد في الدورة الجاية
+            failed = true;
+            continue;
+          }
+          final codes = group[g].map((r) => '${r['source_code']}').toList();
+          final marks = List.filled(codes.length, '?').join(',');
+          await db.rawUpdate('UPDATE source_products SET dirty = 0 WHERE source_code IN ($marks)', codes);
+        }
+        if (failed) break;
+      }
+      if (failed) break;
+      if (dirtyRows.length < kCatalogBatch * kCatalogConcurrency) break;
     }
   }
 
@@ -3550,7 +3584,7 @@ class ShopDb {
           .select('source_code, product_name, updated_at, deleted')
           .eq('user_id', userId)
           .order('updated_at', ascending: true)
-          .range(offset, offset + 499);
+          .range(offset, offset + kCatalogPage - 1);
       final page = remote as List;
       for (final r in page) {
         final m = Map<String, dynamic>.from(r as Map);
@@ -3566,8 +3600,8 @@ class ShopDb {
           await db.update('source_products', {'product_name': '${m['product_name'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'source_code = ?', whereArgs: [code]);
         }
       }
-      if (page.length < 500) break;
-      offset += 500;
+      if (page.length < kCatalogPage) break;
+      offset += kCatalogPage;
     }
   }
 
@@ -3617,23 +3651,49 @@ class ShopDb {
 
   /// مزامنة الباركودات: upsert على (user_id, barcode)، والقراءة على الدوام من المحلي.
   Future<void> syncProductBarcodes(dynamic client, String userId) async {
-    final dirtyRows = await db.query('product_barcodes', where: 'dirty = 1', limit: 50);
-    for (final row in dirtyRows) {
-      final payload = <String, dynamic>{
-        'user_id': userId,
-        'barcode': '${row['barcode']}',
-        'product_code': '${row['product_code']}',
-        'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
-        'deleted': (row['deleted'] as int? ?? 0) == 1,
-      };
-      try {
-        await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
-      } catch (e) {
-        logIt('MartIQ barcode row failed: $e');
-        if (SyncService.lastErrorDetail.isEmpty) await SyncService.rememberSyncError('product_barcodes', e);
-        continue;
+    while (true) {
+      final dirtyRows = await db.query('product_barcodes', where: 'dirty = 1', limit: kCatalogBatch * kCatalogConcurrency);
+      if (dirtyRows.isEmpty) break;
+      final chunks = <List<Map<String, Object?>>>[];
+      for (var i = 0; i < dirtyRows.length; i += kCatalogBatch) {
+        chunks.add(dirtyRows.sublist(i, min(i + kCatalogBatch, dirtyRows.length)));
       }
-      await db.update('product_barcodes', {'dirty': 0}, where: 'barcode = ?', whereArgs: ['${row['barcode']}']);
+      var failed = false;
+      for (var i = 0; i < chunks.length; i += kCatalogConcurrency) {
+        final group = chunks.sublist(i, min(i + kCatalogConcurrency, chunks.length));
+        final results = await Future.wait(group.map((rows) async {
+          final payload = <Map<String, dynamic>>[
+            for (final row in rows)
+              <String, dynamic>{
+                'user_id': userId,
+                'barcode': '${row['barcode']}',
+                'product_code': '${row['product_code']}',
+                'local_id': row['local_id'] ?? DateTime.now().microsecondsSinceEpoch,
+                'deleted': (row['deleted'] as int? ?? 0) == 1,
+              },
+          ];
+          try {
+            await client.from('product_barcodes').upsert(payload, onConflict: 'user_id,barcode');
+            return true;
+          } catch (e) {
+            logIt('MartIQ barcode batch failed: $e');
+            if (SyncService.lastErrorDetail.isEmpty) await SyncService.rememberSyncError('product_barcodes', e);
+            return false;
+          }
+        }));
+        for (var g = 0; g < group.length; g++) {
+          if (!results[g]) {
+            failed = true;
+            continue;
+          }
+          final codes = group[g].map((r) => '${r['barcode']}').toList();
+          final marks = List.filled(codes.length, '?').join(',');
+          await db.rawUpdate('UPDATE product_barcodes SET dirty = 0 WHERE barcode IN ($marks)', codes);
+        }
+        if (failed) break;
+      }
+      if (failed) break;
+      if (dirtyRows.length < kCatalogBatch * kCatalogConcurrency) break;
     }
     // سحب بصفحات زي باقي الجداول: من غير range السيرفر بيقطع عند ١٠٠٠ صف
     var offset = 0;
@@ -3643,7 +3703,7 @@ class ShopDb {
           .select('barcode, product_code, updated_at, deleted')
           .eq('user_id', userId)
           .order('updated_at', ascending: true)
-          .range(offset, offset + 499);
+          .range(offset, offset + kCatalogPage - 1);
       final page = remote as List;
       for (final r in page) {
         final m = Map<String, dynamic>.from(r as Map);
@@ -3659,8 +3719,8 @@ class ShopDb {
           await db.update('product_barcodes', {'product_code': '${m['product_code'] ?? ''}', 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del}, where: 'barcode = ?', whereArgs: [b]);
         }
       }
-      if (page.length < 500) break;
-      offset += 500;
+      if (page.length < kCatalogPage) break;
+      offset += kCatalogPage;
     }
   }
 
