@@ -331,6 +331,35 @@ String utcIso(Object? raw) {
 /// بنعتمد على اسم السياسة، مش على 42501 لوحده (نفس الكود بيرجع من trigger المرتجعات).
 bool isAccessGateError(Object e) => '$e'.toLowerCase().contains('access_gate');
 
+/// سبب رفض الصف بالعربي، من رسالة الخادم نفسها.
+/// أي سبب معروف بيترجم، وأي رسالة عربية من قواعد الخادم بتتعرض زي ما هي،
+/// وأي سبب مش معروف بيتعرض مختصر بدل ما يتشال.
+String rejectReasonAr(String raw) {
+  final msg = raw.trim();
+  if (msg.isEmpty) return 'الخادم رفض السطر';
+  final low = msg.toLowerCase();
+  // رسائل قواعد الخادم عندنا عربية أصلاً: تتعرض زي ما هي
+  if (RegExp(r'[\u0600-\u06FF]').hasMatch(msg)) return msg;
+  if (low.contains('sales_user_order_uidx')) return 'رقم الأوردر مكرر على الخادم — كل سطر لازم رقم أوردر مختلف';
+  if (low.contains('product_barcodes_user_barcode_key')) return 'الباركود مسجل بالفعل على الخادم';
+  if (low.contains('products_user_id_code_key')) return 'كود الصنف مستخدم بالفعل على الخادم';
+  if (low.contains('sales_user_device_local_uidx')) return 'البيعة مسجلة بالفعل على الخادم';
+  if (low.contains('duplicate key') || low.contains('23505')) return 'السطر مكرر على الخادم';
+  if (low.contains('foreign key') || low.contains('23503')) return 'السطر مرتبط ببيانات مش موجودة على الخادم';
+  if (low.contains('statement timeout') || low.contains('57014')) return 'الخادم اتأخر في الرد (مهلة) — هيتعاد تلقائيًا';
+  if (low.contains('not-null') || low.contains('23502')) return 'بيانات ناقصة في السطر';
+  if (low.contains('check constraint') || low.contains('23514')) return 'قيمة مرفوضة حسب قواعد الخادم';
+  if (low.contains('invalid input syntax') || low.contains('22p02')) return 'قيمة بصيغة غير صحيحة في السطر';
+  if (low.contains('permission denied') || low.contains('42501')) return 'مرفوض: صلاحية أو تفعيل الحساب';
+  if (low.contains('jwt') || low.contains('session')) return 'انتهت الجلسة — سجّل دخول تاني';
+  if (low.contains('schema cache') || low.contains('does not exist') || low.contains('relation')) {
+    return 'الخادم مش لاقي الجدول أو العمود المطلوب';
+  }
+  // سبب مش معروف: نعرضه مختصر بدل ما نخفيه
+  final short = msg.length > 120 ? '${msg.substring(0, 120)}…' : msg;
+  return 'رفض الخادم: $short';
+}
+
 double round2(num v) {
   final d = v.toDouble();
   if (!d.isFinite) return 0;
@@ -7216,28 +7245,28 @@ class SyncService {
   /// سحب جزئي لجدول واحد (من علامته) — بيرجع بعد ما الشاشات تتحدث.
   static Future<void> pullTableNow(String table) async {
     if (paused) return;
-    if (running) {
-      // مزامنة كاملة شغالة: منسيبش الحدث يضيع — نعيد المحاولة بعد ما تخلص
-      _pullDebounce[table]?.cancel();
-      _pullDebounce[table] = Timer(const Duration(seconds: 3), () {
-        _pullDebounce.remove(table);
-        unawaited(pullTableNow(table));
-      });
-      return;
-    }
-    final client = Supabase.instance.client;
-    if (client.auth.currentUser == null) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final failed = <String>[];
-      final mark = await _pullTable(client, ShopDb.instance, prefs, table, failed: failed);
-      if (mark != null && failed.isEmpty) {
-        AccountStore.instance.bumpRevision();
-        try { await ensureOrderNumbers(ShopDb.instance.db); } catch (_) {}
-      }
-    } catch (e) {
-      logIt('MartIQ realtime pull $table: $e');
-    }
+    // مفيش سحب جدول كامل هنا: أي حدث بيدخل على مزامنة delta بمؤشرات،
+    // والسحب بياخد صفحة محدودة من sync_pull.
+    _scheduleDeltaSync();
+  }
+
+  static Timer? _deltaSyncDebounce;
+  static DateTime _lastDeltaSync = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// مزامنة delta واحدة بعد تهدئة — عشان عشرات أحداث الـrealtime ما يعملوش عشرات السحبات.
+  static void _scheduleDeltaSync() {
+    if (paused) return;
+    _deltaSyncDebounce?.cancel();
+    final sinceLast = DateTime.now().difference(_lastDeltaSync);
+    final wait = sinceLast < const Duration(seconds: 5)
+        ? const Duration(seconds: 5) - sinceLast
+        : const Duration(milliseconds: 800);
+    _deltaSyncDebounce = Timer(wait, () {
+      _deltaSyncDebounce = null;
+      if (paused || DeltaSync.instance.running || running) return;
+      _lastDeltaSync = DateTime.now();
+      unawaited(DeltaSync.instance.sync());
+    });
   }
 
   static Timer? _pullTick;
@@ -7307,17 +7336,9 @@ class SyncService {
     if (paused) return;
     if (!AccountStore.instance.stockServer || running) return;
     final client = Supabase.instance.client;
-    final user = client.auth.currentUser;
-    if (user == null) return;
-    try {
-      final rows = await client.from('products').select().eq('user_id', user.id);
-      for (final row in (rows as List)) {
-        await ShopDb.instance.applyRemoteProduct(Map<String, dynamic>.from(row as Map));
-      }
-      bumpDataRevision();
-    } catch (e) {
-      logIt('MartIQ pull products: $e');
-    }
+    if (client.auth.currentUser == null) return;
+    // مفيش «هات كل الأصناف» تاني: نفس مزامنة delta بمؤشر، بتهديء وبتاخد صفحة محدودة.
+    _scheduleDeltaSync();
   }
 
   /// تثبيت الكميات الافتتاحية على السيرفر — بشرطين:
@@ -9267,16 +9288,8 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     return 'سطر';
   }
 
-  /// الرسائل القديمة اللي اتخزنت بنص السيرفر التقني بتتعرض بعربية واضحة،
-  /// والنص الأصلي بيفضل محفوظ في السجل للتشخيص.
-  String _friendly(String msg) {
-    final low = msg.toLowerCase();
-    final technical = low.contains('schema cache') || low.contains('column') || low.contains('relation') ||
-        low.contains('violates') || low.contains('constraint') || low.contains('pgrst') ||
-        low.contains('exception') || RegExp(r'^[\x00-\x7F\s]+$').hasMatch(msg);
-    if (!technical) return msg;
-    return 'تعذر رفع هذا السطر، وسنعيد المحاولة تلقائيًا';
-  }
+  /// الرسائل اللي بتتعرض في «السطور المرفوضة»: سبب الخادم الحقيقي بالعربي.
+  String _friendly(String msg) => rejectReasonAr(msg);
 
   String _reason(Map<String, Object?> r) {
     final msg = '${r['server_message'] ?? ''}'.trim();

@@ -209,4 +209,30 @@ void main() {
       expect(SyncService.isDatabaseClosed('SocketException: Failed host lookup'), isFalse);
     });
   });
+
+  group('أسباب الرفض بالعربي', () {
+    test('رقم أوردر مكرر', () {
+      expect(rejectReasonAr('duplicate key value violates unique constraint "sales_user_order_uidx"'),
+          contains('رقم الأوردر مكرر'));
+    });
+    test('كود صنف مستخدم', () {
+      expect(rejectReasonAr('duplicate key value violates unique constraint "products_user_id_code_key"'),
+          contains('كود الصنف مستخدم'));
+    });
+    test('باركود مكرر', () {
+      expect(rejectReasonAr('duplicate key value violates unique constraint "product_barcodes_user_barcode_key"'),
+          contains('الباركود'));
+    });
+    test('مهلة الخادم', () {
+      expect(rejectReasonAr('canceling statement due to statement timeout'), contains('مهلة'));
+    });
+    test('رسالة عربية من قواعد الخادم تفضل زي ما هي', () {
+      const m = 'ربح المرتجع غير مطابق للكمية × (السعر - التكلفة) (المتوقع -80.04)';
+      expect(rejectReasonAr(m), m);
+    });
+    test('سبب غير معروف بيتعرض مختصر مش يتشال', () {
+      final r = rejectReasonAr('some weird server text');
+      expect(r, contains('some weird server text'));
+    });
+  });
 }
