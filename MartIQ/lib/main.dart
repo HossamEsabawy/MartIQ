@@ -3643,6 +3643,18 @@ class ShopDb {
     bumpDataRevision();
   }
 
+  /// خريطة كود الصنف → أول باركود (للعرض فقط في جدول «كود المنتج»).
+  Future<Map<String, String>> barcodeMapByCode() async {
+    final rows = await db.query('product_barcodes', columns: ['product_code', 'barcode'], where: 'deleted = 0', orderBy: 'barcode ASC');
+    final m = <String, String>{};
+    for (final r in rows) {
+      final c = '${r['product_code']}'.trim();
+      if (c.isEmpty) continue;
+      m.putIfAbsent(c, () => '${r['barcode']}');
+    }
+    return m;
+  }
+
   /// باركودات صنف معيّن.
   Future<List<String>> barcodesFor(String productCode) async {
     final rows = await db.query('product_barcodes', columns: ['barcode'], where: 'product_code = ? AND deleted = 0', whereArgs: [productCode.trim()], orderBy: 'barcode ASC');
@@ -13879,6 +13891,7 @@ class _StockPageState extends State<StockPage> {
   int mode = 0;
   List<Map<String, Object?>> products = [];
   List<Map<String, Object?>> sources = [];
+  Map<String, String> barcodesByCode = {};
   int srcShown = 300;
   bool loading = true;
   final srcCode = TextEditingController(), srcName = TextEditingController();
@@ -13920,7 +13933,8 @@ class _StockPageState extends State<StockPage> {
     try {
       final p = await ShopDb.instance.products();
       final sc = await ShopDb.instance.sourceProducts();
-      if (mounted) setState(() { products = p; sources = sc; loading = false; });
+      final bm = await ShopDb.instance.barcodeMapByCode();
+      if (mounted) setState(() { products = p; sources = sc; barcodesByCode = bm; loading = false; });
     } catch (e) {
       logIt('MartIQ stock refresh: $e');
       if (mounted) setState(() => loading = false);
@@ -14149,8 +14163,10 @@ class _StockPageState extends State<StockPage> {
           padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
           decoration: BoxDecoration(color: softFill, border: Border(top: BorderSide(color: line))),
           child: Row(children: [
-            SizedBox(width: 96, child: Text('كود المصدر', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
-            const SizedBox(width: 21),
+            SizedBox(width: 110, child: Text('الباركود', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
+            const SizedBox(width: 12),
+            SizedBox(width: 84, child: Text('الكود المولّد', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
+            const SizedBox(width: 12),
             Expanded(child: Text('اسم الصنف', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
             const SizedBox(width: 30),
           ]),
@@ -14160,8 +14176,10 @@ class _StockPageState extends State<StockPage> {
           padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
           decoration: BoxDecoration(border: Border(top: BorderSide(color: line))),
           child: Row(children: [
-            SizedBox(width: 96, child: Text('${r['source_code']}', textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: navy))),
-            Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 10), color: line),
+            SizedBox(width: 110, child: Text((barcodesByCode['${r['source_code']}'] ?? '—'), textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: navy))),
+            Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 6), color: line),
+            SizedBox(width: 72, child: Text('${r['source_code']}', textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: sage))),
+            Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 6), color: line),
             Expanded(child: Text('${r['product_name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: navy))),
             SizedBox(width: 30, child: InkWell(onTap: () => _deleteSource('${r['source_code']}', '${r['product_name']}'), child: Icon(Icons.delete_outline, size: 17, color: danger))),
           ]),
