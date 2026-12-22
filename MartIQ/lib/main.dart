@@ -3025,7 +3025,7 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 11,
+  Future<Database> _openDb(String path) => openDatabase(path, version: 12,
     onCreate: (d, v) => createMartiqSchema(d),
     onUpgrade: (d, old, current) async {
       if (old < 2) {
@@ -3036,6 +3036,16 @@ class ShopDb {
       if (old < 9) await ensureExpensesDueDate(d);
       if (old < 10) await ensureNotesTable(d);
       if (old < 11) await fixLegacyReturnProfit(d);
+      if (old < 12) {
+        // إصلاح خطأ تطبيق الصفوف (id السيرفر كان بيتكتب في العمود المحلي):
+        // أي صفوف ضاعت قبل كده لازم تتنزّل تاني، فبنصفّر مؤشرات السحب مرة واحدة.
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove(accountScopedKey('delta_cursors'));
+          await prefs.remove(accountScopedKey('delta_initialized'));
+          await prefs.remove(accountScopedKey('last_pull'));
+        } catch (_) {}
+      }
     });
 
   /// نفس صيغة accountScopedKey بس بالمفتاح اللي معانا مش من الجلسة.
@@ -6463,21 +6473,30 @@ class DeltaSync {
   }
 
   /// إدخال/تحديث صف جاي من السيرفر — الأحدث بيفوز
+  /// تطبيق صف جاي من السحب.
+  /// مهم: عمود id عند السيرفر uuid، وعندنا INTEGER PRIMARY KEY — لو اتنسخ زي ما هو
+  /// الإدخال بيرمي «datatype mismatch» والصف بيضيع في صمت. الربط بينهم بالـsync_id بس.
   Future<void> _applyRow(ShopDb db, String table, Map<String, dynamic> r, Set<String> cols) async {
     final id = '${r['id']}';
     if (id.isEmpty || id == 'null') return;
     final values = <String, Object?>{};
     for (final e in r.entries) {
+      if (e.key == 'id') continue;
       if (cols.contains(e.key)) values[e.key] = _local(e.value);
     }
     values['sync_id'] = id;
     final existing = await db.db.query(table, where: 'sync_id = ?', whereArgs: [id], limit: 1);
     if (existing.isEmpty) {
+      // صف جاي من السيرفر: مش محتاج يترفع تاني
+      values['dirty'] = 0;
       await db.db.insert(table, values, conflictAlgorithm: ConflictAlgorithm.replace);
     } else {
+      // تعديل محلي مش مرفوع: بيكسب، والسيرفر مش بيدوس عليه
+      if ((existing.first['dirty'] as int? ?? 0) == 1) return;
       final localTs = _ts(existing.first['updated_at']);
       final serverTs = _ts(r['updated_at']);
       if (serverTs.isAfter(localTs)) {
+        values['dirty'] = 0;
         await db.db.update(table, values, where: 'sync_id = ?', whereArgs: [id]);
       }
     }
@@ -6679,6 +6698,8 @@ class DeltaSync {
       // (٣) التنزيل: الصفوف اللي رفعها الجهاز ده في نفس الدورة بتتخطى،
       // فاللي بينزل = تغييرات أجهزة تانية بس (مفيش رجع صدى).
       var downTotal = 0;
+      var applyFailed = false;
+      var applyErrors = 0;
       progress.value = SyncProgress(phase: 'downloading', done: 0, total: 0, uploaded: uploaded, rejected: rejectedCount);
       var pages = 0;
       while (pages < 200) {
@@ -6721,7 +6742,10 @@ class DeltaSync {
                 SyncService.cancelRequested = true;
                 break;
               }
+              // صف ما اتطبقش: لازم السحب يتكرر من الأول، وإلا المؤشر بيعديه وبيضيع خالص
               logIt('MartIQ delta apply $table failed: $e');
+              applyFailed = true;
+              applyErrors++;
             }
             i++;
             downloaded++;
@@ -6743,6 +6767,14 @@ class DeltaSync {
         if (!more || rowsThisPage == 0) break;
       }
 
+      if (applyFailed) {
+        // صفحة فيها صفوف ما اتطبقش: منسيبش المؤشر يعديها — السحب الجاي من الأول
+        logIt('MartIQ delta: $applyErrors rows failed to apply, resetting cursors for a full re-pull');
+        try {
+          await prefs.remove(accountScopedKey(_ck('cursors')));
+          await prefs.remove(accountScopedKey('delta_initialized'));
+        } catch (_) {}
+      }
       progress.value = SyncProgress(phase: 'done', done: 1, total: 1, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
       // الكتالوج («مصدري») والباركود: مسار منفصل مش في جداول دلتا.
       // من غير السطرين دول مايتزامنوش خالص (كانوا بيتنادوا من جسم قديم ميت).
