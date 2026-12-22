@@ -2405,7 +2405,7 @@ Future<List<ActiveDevice>?> syncDevicesRegistry({bool push = true}) async {
     }).toList()
       ..sort((a, b) => (b.lastSeen ?? DateTime(2000)).compareTo(a.lastSeen ?? DateTime(2000)));
     await prefs.setString(devicesCacheKey(), jsonEncode(list.map((d) => d.toJson()).toList()));
-    await prefs.setString(devicesCacheAtKey(), DateTime.now().toIso8601String());
+    await prefs.setString(devicesCacheAtKey(), utcIso(DateTime.now()));
     return list;
   } catch (e) {
     logIt('MartIQ devices registry: $e');
@@ -2684,7 +2684,7 @@ Future<Map<String, Object?>> purchaseReturnRows(Database db, {required String co
   final sku = code.trim();
   if (sku.isEmpty) throw Exception('اكتب كود المنتج');
   if (!qty.isFinite || qty <= 0) throw Exception('يجب أن تكون الكمية أكبر من صفر');
-  final now = DateTime.now().toIso8601String();
+  final now = utcIso(DateTime.now());
   final when = (at != null && at.trim().isNotEmpty) ? at.trim() : now;
   late Map<String, Object?> out;
   await db.transaction((txn) async {
@@ -2719,7 +2719,7 @@ Future<Map<String, Object?>> saleReturnRows(Database db, {required String code, 
   final sku = code.trim();
   if (sku.isEmpty) throw Exception('اكتب كود المنتج');
   if (!qty.isFinite || qty <= 0) throw Exception('يجب أن تكون الكمية أكبر من صفر');
-  final now = DateTime.now().toIso8601String();
+  final now = utcIso(DateTime.now());
   final when = (at != null && at.trim().isNotEmpty) ? at.trim() : now;
   late Map<String, Object?> out;
   await db.transaction((txn) async {
@@ -2844,7 +2844,7 @@ class LocalAlerts {
           'code': code,
           'name': '${pr['name']}',
           'qty': qty,
-          'at': DateTime.now().toIso8601String(),
+          'at': utcIso(DateTime.now()),
           'read': false,
         });
         changed = true;
@@ -3067,7 +3067,7 @@ class ShopDb {
     ensureNotFrozen();
     final sku = code.trim();
     if (sku.isEmpty || name.trim().isEmpty || !qty.isFinite || !purchaseCost.isFinite || !salePrice.isFinite || qty <= 0 || purchaseCost < 0 || salePrice < 0) throw Exception('راجع الكود والاسم والكمية والأسعار');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.transaction((txn) async {
       final rows = await txn.query('products', where: 'code = ?', whereArgs: [sku]);
       if (rows.isEmpty) {
@@ -3093,7 +3093,7 @@ class ShopDb {
     _ensureWritable();
     ensureNotFrozen();
     if (name.trim().isEmpty || !qty.isFinite || qty < 0 || !avgCost.isFinite || avgCost < 0 || !salePrice.isFinite || salePrice < 0) throw Exception('راجع الاسم والكمية والأسعار');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.transaction((txn) async {
       final old = await txn.query('products', where: 'code = ?', whereArgs: [code], limit: 1);
       final oldQty = old.isEmpty ? qty : numOf(old.first['quantity']);
@@ -3113,7 +3113,7 @@ class ShopDb {
   Future<void> deleteProduct(String code) async {
     _ensureWritable();
     ensureNotFrozen();
-    await db.update('products', {'deleted': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'code = ?', whereArgs: [code.trim()]);
+    await db.update('products', {'deleted': 1, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'code = ?', whereArgs: [code.trim()]);
     bumpDataRevision();
   }
   Future<Map<String, Object?>?> productByCode(String code) async {
@@ -3133,7 +3133,7 @@ class ShopDb {
   Future<void> deleteSale(int id) async {
     _ensureWritable();
     ensureNotFrozen();
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.transaction((txn) async {
       final rows = await txn.query('sales', where: 'id = ? AND deleted = 0', whereArgs: [id]);
       if (rows.isEmpty) return;
@@ -3162,7 +3162,7 @@ class ShopDb {
   Future<void> deleteReturn(int id) async {
     _ensureWritable();
     ensureNotFrozen();
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.transaction((txn) async {
       final rows = await txn.query('returns', where: 'id = ? AND deleted = 0', whereArgs: [id]);
       if (rows.isEmpty) return;
@@ -3185,7 +3185,7 @@ class ShopDb {
   Future<void> deleteExpense(int id) async {
     _ensureWritable();
     ensureNotFrozen();
-    await db.update('expenses', {'deleted': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'id = ?', whereArgs: [id]);
+    await db.update('expenses', {'deleted': 1, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'id = ?', whereArgs: [id]);
   }
 
   /// أحدث عمليات البيع للسجل.
@@ -3198,7 +3198,7 @@ class ShopDb {
       'qty': numOf(row['qty']),
       'server_code': serverCode,
       'server_message': message,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': utcIso(DateTime.now()),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
@@ -3279,7 +3279,7 @@ class ShopDb {
     _ensureWritable();
     final c = code.trim(), n = name.trim();
     if (c.isEmpty || n.isEmpty) throw Exception('اكتب كود المصدر واسم الصنف');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     final rows = await db.query('source_products', where: 'source_code = ?', whereArgs: [c], limit: 1);
     if (rows.isEmpty) {
       await db.insert('source_products', {'source_code': c, 'product_name': n, 'created_at': now, 'updated_at': now, 'local_id': DateTime.now().microsecondsSinceEpoch, 'dirty': 1, 'deleted': 0});
@@ -3294,7 +3294,7 @@ class ShopDb {
     _ensureWritable();
     final c = code.trim();
     if (c.isEmpty) return;
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.update('source_products', {'deleted': 1, 'dirty': 1, 'updated_at': now}, where: 'source_code = ?', whereArgs: [c]);
     bumpDataRevision();
   }
@@ -3386,7 +3386,7 @@ class ShopDb {
         if (code.isEmpty) continue;
         final local = await db.query('source_products', where: 'source_code = ?', whereArgs: [code], limit: 1);
         if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
-        final now = DateTime.now().toIso8601String();
+        final now = utcIso(DateTime.now());
         final del = m['deleted'] == true ? 1 : 0;
         if (local.isEmpty) {
           await db.insert('source_products', {'source_code': code, 'product_name': '${m['product_name'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
@@ -3427,7 +3427,7 @@ class ShopDb {
     final b = normBarcode(raw);
     final code = productCode.trim();
     if (b.length < 6 || b.length > 32 || code.isEmpty) throw Exception('تحقق من الباركود وكود الصنف');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     final rows = await db.query('product_barcodes', where: 'barcode = ?', whereArgs: [b], limit: 1);
     if (rows.isEmpty) {
       await db.insert('product_barcodes', {'barcode': b, 'product_code': code, 'created_at': now, 'updated_at': now, 'local_id': DateTime.now().microsecondsSinceEpoch, 'dirty': 1, 'deleted': 0});
@@ -3479,7 +3479,7 @@ class ShopDb {
         if (b.isEmpty) continue;
         final local = await db.query('product_barcodes', where: 'barcode = ?', whereArgs: [b], limit: 1);
         if (local.isNotEmpty && (local.first['dirty'] as int? ?? 0) == 1) continue;
-        final now = DateTime.now().toIso8601String();
+        final now = utcIso(DateTime.now());
         final del = m['deleted'] == true ? 1 : 0;
         if (local.isEmpty) {
           await db.insert('product_barcodes', {'barcode': b, 'product_code': '${m['product_code'] ?? ''}', 'created_at': now, 'updated_at': '${m['updated_at'] ?? now}', 'dirty': 0, 'deleted': del});
@@ -3497,7 +3497,7 @@ class ShopDb {
     ensureNotFrozen();
     if (!qty.isFinite || qty <= 0) throw Exception('الكمية غير صحيحة');
     if (customPrice != null && (!customPrice.isFinite || customPrice < 0)) throw Exception('سعر البيع غير صحيح');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.transaction((txn) async {
       final rows = await txn.query('products', where: 'code = ? AND deleted = 0', whereArgs: [code.trim()]);
       if (rows.isEmpty) throw Exception('هذا الكود غير موجود في المخزون. أضفه من شريط إضافة صنف قبل ذلك');
@@ -3519,7 +3519,7 @@ class ShopDb {
     _ensureWritable();
     ensureNotFrozen();
     if (title.trim().isEmpty || !amount.isFinite || amount <= 0) throw Exception('أدخل وصف المصروف ومبلغًا صحيحًا');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.insert('expenses', {'title': title.trim(), 'amount': amount, 'due_date': dueDate, 'created_at': now, 'updated_at': now, 'sync_id': newUuid(), 'dirty': 1});
   }
   Future<List<Map<String, Object?>>> allExpenses() =>
@@ -3569,14 +3569,14 @@ class ShopDb {
     final n = name.trim();
     if (n.isEmpty) throw Exception('اكتب الاسم');
     if (!amount.isFinite || amount < 0) throw Exception('المبلغ غير صحيح');
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await db.insert(table, {'name': n, 'amount': amount, 'due_date': dueDate, 'note': note, 'created_at': now, 'updated_at': now, 'sync_id': newUuid(), 'dirty': 1});
   }
 
   Future<void> deleteParty(String table, int id) async {
     _ensureWritable();
     ensureNotFrozen();
-    await db.update(table, {'deleted': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'id = ?', whereArgs: [id]);
+    await db.update(table, {'deleted': 1, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'id = ?', whereArgs: [id]);
   }
 
   /// تعليم صف إنه اتدفع.
@@ -3599,7 +3599,7 @@ class ShopDb {
   Future<int> clearReturns(String kind) async {
     _ensureWritable();
     ensureNotFrozen();
-    return db.update('returns', {'deleted': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'deleted = 0 AND kind = ?', whereArgs: [kind]);
+    return db.update('returns', {'deleted': 1, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'deleted = 0 AND kind = ?', whereArgs: [kind]);
   }
 
   /// مسح كل بيانات المحل من ملف الحساب (مش الحساب نفسه).
@@ -3610,7 +3610,7 @@ class ShopDb {
   Future<void> restoreProduct(String code) async {
     _ensureWritable();
     ensureNotFrozen();
-    await db.update('products', {'deleted': 0, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'code = ?', whereArgs: [code.trim()]);
+    await db.update('products', {'deleted': 0, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'code = ?', whereArgs: [code.trim()]);
     bumpDataRevision();
   }
 
@@ -3650,7 +3650,7 @@ class ShopDb {
   Future<Map<String, int>> deleteOldCodeRows() async {
     _ensureWritable();
     ensureNotFrozen();
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     var products = 0, moves = 0;
     await db.transaction((txn) async {
       final rows = await txn.rawQuery("SELECT code FROM products WHERE deleted = 0 AND length(code) <> 4");
@@ -3684,13 +3684,13 @@ class ShopDb {
     if (numOf(retRow.first['n']) > 0) {
       throw Exception('توجد مرتجعات مبيعات مسجلة. صفر مردودات المبيعات قبل ذلك ثم صفر المبيعات');
     }
-    return db.update('sales', {'deleted': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'deleted = 0');
+    return db.update('sales', {'deleted': 1, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'deleted = 0');
   }
 
   Future<int> clearTable(String table) async {
     _ensureWritable();
     ensureNotFrozen();
-    return db.update(table, {'deleted': 1, 'dirty': 1, 'updated_at': DateTime.now().toIso8601String()}, where: 'deleted = 0');
+    return db.update(table, {'deleted': 1, 'dirty': 1, 'updated_at': utcIso(DateTime.now())}, where: 'deleted = 0');
   }
 
   Future<Map<String, Object?>> todaySummary() async {
@@ -3898,7 +3898,7 @@ class ShopDb {
   }
 
   Future<Map<String, dynamic>> makeBackup({String shopName = 'MartIQ'}) async => {
-    'app': 'MartIQ', 'backupVersion': 1, 'shopName': shopName, 'createdAt': DateTime.now().toIso8601String(),
+    'app': 'MartIQ', 'backupVersion': 1, 'shopName': shopName, 'createdAt': utcIso(DateTime.now()),
     'products': await db.query('products'), 'stock_moves': await db.query('stock_moves'),
     'sales': await db.query('sales'), 'expenses': await db.query('expenses'),
     'returns': await db.query('returns'),
@@ -6156,6 +6156,436 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
   ));
 }
 
+
+/// ==================== محرّك المزامنة الجديد (delta) ====================
+/// مفيش dirty ومفيش طابور: كل جدول عنده updated_at، والعميل بيسأل السيرفر
+/// عن اللي اتغير بعد مؤشره، وبيبعت اللي اتغير عنده بعد مؤشره. طلب لكل ٥٠٠ صف.
+class SyncProgress {
+  const SyncProgress({
+    this.phase = 'idle',
+    this.done = 0,
+    this.total = 0,
+    this.uploaded = 0,
+    this.downloaded = 0,
+    this.rejected = 0,
+    this.error,
+  });
+  final String phase; // idle | preparing | uploading | downloading | applying | done | failed
+  final int done, total, uploaded, downloaded, rejected;
+  final String? error;
+
+  bool get running => phase == 'preparing' || phase == 'uploading' || phase == 'downloading' || phase == 'applying';
+  double get ratio => total <= 0 ? 0 : (done / total).clamp(0.0, 1.0);
+  int get percent => (ratio * 100).round();
+
+  String get label {
+    switch (phase) {
+      case 'preparing': return 'تجهيز الصفوف…';
+      case 'uploading': return 'رفع $done من $total';
+      case 'downloading': return 'تنزيل $done من $total';
+      case 'applying': return 'تطبيق $done من $total';
+      case 'done': return 'تمت — رفع $uploaded · نزّل $downloaded${rejected > 0 ? ' · مرفوض $rejected' : ''}';
+      case 'failed': return error ?? 'تعذرت المزامنة';
+      default: return '';
+    }
+  }
+}
+
+class DeltaSync {
+  DeltaSync._();
+  static final DeltaSync instance = DeltaSync._();
+
+  static const int kChunk = 500;          // صفوف في الطلب الواحد
+  static const int kPage = 5000;          // أقصى صف لكل جدول في صفحة السحب
+  static const String kEpoch = '1970-01-01T00:00:00.000Z';
+
+  final ValueNotifier<SyncProgress> progress = ValueNotifier<SyncProgress>(const SyncProgress());
+  final ValueNotifier<String> lastResult = ValueNotifier<String>('');
+  bool running = false;
+
+  /// حالة الحساب كما رجعت من آخر مزامنة (تجربة/إيقاف) — بتتخزن عشان تشتغل أوفلاين
+  static final ValueNotifier<Map<String, dynamic>> accountStatus = ValueNotifier<Map<String, dynamic>>({});
+
+  String _ck(String k) => 'delta_$k';
+
+  Future<Map<String, String>> _cursors(SharedPreferences prefs) async {
+    final raw = prefs.getString(accountScopedKey(_ck('cursors')));
+    if (raw == null || raw.isEmpty) return <String, String>{};
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) return m.map((k, v) => MapEntry('$k', '$v'));
+    } catch (_) {}
+    return <String, String>{};
+  }
+
+  Future<void> _saveCursors(SharedPreferences prefs, Map<String, String> c) =>
+      prefs.setString(accountScopedKey(_ck('cursors')), jsonEncode(c));
+
+  DateTime _ts(Object? v) => DateTime.tryParse('${v ?? ''}')?.toUtc() ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+  /// تحويل قيمة السيرفر لشكل التخزين المحلي
+  Object? _local(Object? v) {
+    if (v == null) return null;
+    if (v is bool) return v ? 1 : 0;
+    return v;
+  }
+
+  /// إدخال/تحديث صف جاي من السيرفر — الأحدث بيفوز
+  Future<void> _applyRow(ShopDb db, String table, Map<String, dynamic> r, Set<String> cols) async {
+    final id = '${r['id']}';
+    if (id.isEmpty || id == 'null') return;
+    final values = <String, Object?>{};
+    for (final e in r.entries) {
+      if (cols.contains(e.key)) values[e.key] = _local(e.value);
+    }
+    values['sync_id'] = id;
+    final existing = await db.db.query(table, where: 'sync_id = ?', whereArgs: [id], limit: 1);
+    if (existing.isEmpty) {
+      await db.db.insert(table, values, conflictAlgorithm: ConflictAlgorithm.replace);
+    } else {
+      final localTs = _ts(existing.first['updated_at']);
+      final serverTs = _ts(r['updated_at']);
+      if (serverTs.isAfter(localTs)) {
+        await db.db.update(table, values, where: 'sync_id = ?', whereArgs: [id]);
+      }
+    }
+  }
+
+  Future<Set<String>> _columns(ShopDb db, String table) async {
+    final rows = await db.db.rawQuery('PRAGMA table_info($table)');
+    return rows.map((r) => '${r['name']}').toSet();
+  }
+
+  /// المزامنة الكاملة: رفع بدفعات، تنزيل بمؤشرات، وتقدّم حقيقي
+  Future<String?> sync({bool manual = false}) async {
+    if (running) return null;
+    if (!cloudReady) return 'لا يوجد اتصال بالإنترنت';
+    final auth = Supabase.instance.client.auth;
+    final user = auth.currentUser;
+    if (auth.currentSession == null || user == null) return 'تحتاج إلى تسجيل الدخول مرة أخرى';
+    final sessionKey = AccountStore.instance.sessionKey.trim().toLowerCase();
+    if (sessionKey.isEmpty) return 'تحتاج إلى تسجيل الدخول مرة أخرى';
+    if (ShopDb.instance.ownerKey != sessionKey) await ShopDb.instance.ensureFor(sessionKey);
+
+    running = true;
+    final client = Supabase.instance.client;
+    final db = ShopDb.instance;
+    final prefs = await SharedPreferences.getInstance();
+    progress.value = const SyncProgress(phase: 'preparing');
+    var uploaded = 0, downloaded = 0, rejectedCount = 0;
+    try {
+      // (١) عدد الصفوف المطلوب رفعها — للعدّاد الحقيقي
+      final cursors = await _cursors(prefs);
+      final tables = ShopDb.syncTables;
+      // أول مزامنة بالنظام الجديد: كل صف محلي بياخد وقت الآن عشان يترفع مرة واحدة
+      final firstRun = !(prefs.getBool(accountScopedKey(_ck('initialized'))) ?? false) && cursors.isEmpty;
+      if (firstRun) {
+        final stamp = utcIso(DateTime.now());
+        for (final t in tables) {
+          try {
+            await db.db.update(t, {'updated_at': stamp});
+          } catch (e) {
+            logIt('MartIQ delta init $t: $e');
+          }
+        }
+        await prefs.setBool(accountScopedKey(_ck('initialized')), true);
+        logIt('MartIQ delta: first run, all local rows stamped for upload');
+      }
+      final pushCounts = <String, int>{};
+      var toPush = 0;
+      for (final t in tables) {
+        final cur = cursors[t] ?? kEpoch;
+        final rows = await db.db.rawQuery('SELECT COUNT(*) AS c FROM $t WHERE updated_at >= ?', [cur]);
+        final n = ((rows.first['c'] as num?) ?? 0).toInt();
+        pushCounts[t] = n;
+        toPush += n;
+      }
+      progress.value = SyncProgress(phase: toPush > 0 ? 'uploading' : 'downloading', total: toPush > 0 ? toPush : 0);
+
+      // (٢) الرفع: دفعات ٥٠٠ صف
+      var pushed = 0;
+      for (final t in tables) {
+        var cur = cursors[t] ?? kEpoch;
+        final seen = <String>{};
+        while (true) {
+          final rows = await db.db.query(t, where: 'updated_at >= ?', whereArgs: [cur], orderBy: 'updated_at ASC', limit: kChunk);
+          final fresh = rows.where((r) => !seen.contains('${r['sync_id']}')).toList();
+          if (fresh.isEmpty) break;
+          for (final r in fresh) {
+            seen.add('${r['sync_id']}');
+          }
+          final payload = <Map<String, dynamic>>[];
+          for (final r in fresh) {
+            payload.add(_pushPayload(t, r, user.id));
+          }
+          final res = await client.rpc('sync_delta', params: {
+            'p_push': {t: payload},
+            'p_since': '1970-01-01T00:00:00Z',
+            'p_max': 1,
+          }).timeout(const Duration(seconds: 60));
+          final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+          final rej = (m['rejected'] as List?) ?? const [];
+          rejectedCount += rej.length;
+          for (final e in rej) {
+            if (e is Map) await db.recordReject(table: t, row: {'sync_id': '${e['id']}', 'code': ''}, serverCode: '${e['code']}', message: '${e['message']}');
+          }
+          final appliedN = (m['applied'] as num?)?.toInt() ?? 0;
+          uploaded += appliedN;
+          pushed += fresh.length;
+          cur = '${fresh.last['updated_at']}';
+          cursors[t] = cur;
+          await _saveCursors(prefs, cursors);
+          progress.value = SyncProgress(
+            phase: 'uploading',
+            done: pushed.clamp(0, toPush),
+            total: toPush,
+            uploaded: uploaded,
+            rejected: rejectedCount,
+          );
+          if (fresh.length < kChunk) break;
+        }
+      }
+
+      // (٣) التنزيل: صفحات بمؤشر لكل جدول
+      progress.value = SyncProgress(phase: 'downloading', done: 0, total: 0, uploaded: uploaded, rejected: rejectedCount);
+      var pages = 0;
+      while (pages < 200) {
+        pages++;
+        final res = await client.rpc('sync_pull', params: {
+          'p_cursors': cursors.map((k, v) => MapEntry(k, v)),
+          'p_max': kPage,
+        }).timeout(const Duration(seconds: 90));
+        final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+        final changes = (m['changes'] as Map?) ?? const {};
+        final newCursors = (m['cursors'] as Map?) ?? const {};
+        final account = (m['account'] as Map?) ?? const {};
+        if (account.isNotEmpty) {
+          await _saveAccountStatus(prefs, Map<String, dynamic>.from(account));
+        }
+        var rowsThisPage = 0;
+        for (final entry in changes.entries) {
+          final table = '${entry.key}';
+          final list = (entry.value as List?) ?? const [];
+          final cols = await _columns(db, table);
+          var i = 0;
+          for (final raw in list) {
+            if (raw is! Map) continue;
+            await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
+            i++;
+            downloaded++;
+            if (i % 50 == 0) {
+              progress.value = SyncProgress(phase: 'applying', done: downloaded, total: downloaded, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+            }
+          }
+          rowsThisPage += list.length;
+        }
+        for (final e in newCursors.entries) {
+          cursors['${e.key}'] = '${e.value}';
+        }
+        await _saveCursors(prefs, cursors);
+        progress.value = SyncProgress(phase: 'downloading', done: downloaded, total: downloaded, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+        final more = m['more'] == true;
+        if (!more || rowsThisPage == 0) break;
+      }
+
+      progress.value = SyncProgress(phase: 'done', done: 1, total: 1, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+      lastResult.value = 'تمت المزامنة: رفع $uploaded · نزّل $downloaded${rejectedCount > 0 ? ' · مرفوض $rejectedCount' : ''}';
+      SyncService.lastSuccessAt = DateTime.now();
+      return null;
+    } catch (e) {
+      logIt('MartIQ delta sync failed: $e');
+      progress.value = SyncProgress(phase: 'failed', done: 0, total: 0, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount, error: friendlyError(e));
+      return 'لم تتم المزامنة. ${friendlyError(e)}';
+    } finally {
+      running = false;
+    }
+  }
+
+  /// جسم الصف اللي بيتبعت للسيرفر
+  Map<String, dynamic> _pushPayload(String table, Map<String, Object?> r, String userId) {
+    final p = <String, dynamic>{
+      'id': '${r['sync_id']}',
+      'updated_at': utcIso(r['updated_at']),
+      'created_at': utcIso(r['created_at']),
+      'deleted': (r['deleted'] as int? ?? 0) == 1,
+    };
+    if (table == 'products') {
+      p.addAll({
+        'code': '${r['code']}',
+        'name': '${r['name']}',
+        'avg_cost': numOf(r['avg_cost']),
+        'sale_price': numOf(r['sale_price']),
+        'quantity': numOf(r['quantity']),
+      });
+    } else if (table == 'stock_moves') {
+      p.addAll({
+        'local_id': (r['local_id'] is int) ? r['local_id'] : DateTime.now().microsecondsSinceEpoch,
+        'code': '${r['code']}',
+        'qty': numOf(r['qty']),
+        'unit_cost': numOf(r['unit_cost']),
+        'total_cost': round2(numOf(r['total_cost'])),
+        'kind': '${r['type'] ?? ''}'.trim().isEmpty ? (numOf(r['qty']) > 0 ? 'purchase' : '') : '${r['type']}',
+        'restored': (r['restored'] as int? ?? 0) == 1,
+      });
+      final tq = r['target_qty'];
+      if (tq != null) p['target_qty'] = numOf(tq);
+    } else if (table == 'sales') {
+      p.addAll({
+        'local_id': (r['local_id'] is int) ? r['local_id'] : DateTime.now().microsecondsSinceEpoch,
+        'code': '${r['code']}',
+        'product_name': '${r['product_name']}',
+        'qty': numOf(r['qty']),
+        'unit_price': numOf(r['unit_price']),
+        'unit_cost': numOf(r['unit_cost']),
+        'revenue': round2(numOf(r['qty']) * numOf(r['unit_price'])),
+        'gross_profit': round2(numOf(r['qty']) * (numOf(r['unit_price']) - numOf(r['unit_cost']))),
+      });
+      final ono = '${r['order_no'] ?? ''}'.trim();
+      if (ono.isNotEmpty) p['order_no'] = ono;
+      final tag = '${r['device_tag'] ?? ''}'.trim();
+      if (tag.isNotEmpty) p['device_tag'] = tag;
+    } else if (table == 'returns') {
+      p.addAll({
+        'code': '${r['code']}',
+        'product_name': '${r['product_name']}',
+        'kind': '${r['kind']}',
+        'qty': numOf(r['qty']),
+        'unit_price': numOf(r['unit_price']),
+        'unit_cost': numOf(r['unit_cost']),
+        'amount': numOf(r['amount']),
+        'profit_delta': numOf(r['profit_delta']),
+      });
+      final reason = '${r['reason'] ?? ''}'.trim();
+      if (reason.isNotEmpty) p['reason'] = reason;
+    } else if (table == 'expenses') {
+      p.addAll({
+        'local_id': (r['local_id'] is int) ? r['local_id'] : DateTime.now().microsecondsSinceEpoch,
+        'title': '${r['title']}',
+        'amount': numOf(r['amount']),
+        'paid': (r['paid'] as int? ?? 0) == 1,
+      });
+    } else if (table == 'customers' || table == 'suppliers') {
+      p.addAll({'name': '${r['name']}', 'amount': numOf(r['amount']), 'paid': (r['paid'] as int? ?? 0) == 1});
+      final note = '${r['note'] ?? ''}'.trim();
+      if (note.isNotEmpty) p['note'] = note;
+      final due = '${r['due_date'] ?? ''}'.trim();
+      if (due.isNotEmpty) p['due_date'] = due;
+    } else if (table == 'notes') {
+      p.addAll({
+        'note_key': '${r['note_key']}',
+        'title': '${r['title'] ?? ''}',
+        'plain_text': '${r['plain_text'] ?? ''}',
+        'content': jsonDecode('${r['content'] ?? '{}'}'),
+      });
+    }
+    return p;
+  }
+
+  Future<void> _saveAccountStatus(SharedPreferences prefs, Map<String, dynamic> a) async {
+    await prefs.setString(accountScopedKey(_ck('account')), jsonEncode(a));
+    accountStatus.value = a;
+    await prefs.setInt(accountScopedKey(_ck('account_at')), DateTime.now().millisecondsSinceEpoch);
+  }
+
+  /// قراءة حالة الحساب المحفوظة (للعرض أوفلاين)
+  Future<Map<String, dynamic>> savedAccount(SharedPreferences prefs) async {
+    final raw = prefs.getString(accountScopedKey(_ck('account')));
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) return Map<String, dynamic>.from(m);
+    } catch (_) {}
+    return {};
+  }
+}
+
+
+/// ==================== بوابة الفترة التجريبية ====================
+/// الحالة بتيجي من السيرفر مع كل مزامنة، وبتتخزن محليًا. أوفلاين بنحسب الوقت
+/// المنقضي من وقت السيرفر اللي اتخزن، مش من ساعة الجهاز لوحدها.
+class TrialState {
+  const TrialState({this.blocked = false, this.reason = '', this.daysLeft, this.trialEnds, this.needsConnection = false});
+  final bool blocked;
+  final String reason;           // expired | blocked | needs_connection
+  final int? daysLeft;
+  final DateTime? trialEnds;
+  final bool needsConnection;
+
+  String get title {
+    switch (reason) {
+      case 'expired': return 'انتهت الفترة التجريبية';
+      case 'blocked': return 'الحساب موقوف';
+      case 'needs_connection': return 'يلزم اتصال بالإنترنت';
+      default: return '';
+    }
+  }
+
+  String get message {
+    switch (reason) {
+      case 'expired':
+        return trialEnds == null
+            ? 'انتهت فترة الاستخدام. يرجى التواصل معنا لتجديد الاشتراك.'
+            : 'انتهت الفترة التجريبية في ${DateFormat('yyyy/MM/dd').format(trialEnds!.toLocal())}. يرجى التواصل معنا لتجديد الاشتراك.';
+      case 'blocked': return 'تم إيقاف هذا الحساب. يرجى التواصل معنا.';
+      case 'needs_connection': return 'مرت أكثر من ٧ أيام بدون اتصال، ولا يمكن التحقق من حالة الاشتراك. يرجى الاتصال بالإنترنت مرة واحدة.';
+      default: return '';
+    }
+  }
+}
+
+/// حساب الحالة من آخر بيانات محفوظة + الوقت المنقضي محليًا
+TrialState computeTrialState(Map<String, dynamic> acct, int savedAtMs) {
+  if (acct.isEmpty) return const TrialState(); // مفيش بيانات: ما نمنعش
+  final status = '${acct['status'] ?? 'active'}';
+  final ends = DateTime.tryParse('${acct['trial_ends_at'] ?? ''}')?.toUtc();
+  final serverNow = DateTime.tryParse('${acct['server_now'] ?? ''}')?.toUtc();
+  final nowLocal = DateTime.now();
+  var savedAt = DateTime.fromMillisecondsSinceEpoch(savedAtMs == 0 ? nowLocal.millisecondsSinceEpoch : savedAtMs);
+  // ساعة الجهاز رجعت لورا؟ منسمحش بتمديد: بنعتبر الوقت واقف عند لحظة الحفظ
+  if (nowLocal.isBefore(savedAt)) savedAt = nowLocal;
+  final elapsed = nowLocal.difference(savedAt);
+  final effectiveNow = (serverNow ?? savedAt.toUtc()).add(elapsed);
+  if (status == 'blocked') return TrialState(blocked: true, reason: 'blocked', trialEnds: ends);
+  if (ends != null && effectiveNow.isAfter(ends)) {
+    return TrialState(blocked: true, reason: 'expired', trialEnds: ends, daysLeft: 0);
+  }
+  if (elapsed.inDays >= 7) {
+    return TrialState(blocked: true, reason: 'needs_connection', trialEnds: ends);
+  }
+  // الأيام بتتقرب لفوق: «فاضل ٥ أيام» مش ٤ و٢٣ ساعة
+  final days = ends == null ? null : (ends.difference(effectiveNow).inMinutes / 1440).ceil().clamp(0, 100000);
+  return TrialState(daysLeft: days, trialEnds: ends);
+}
+
+/// شاشة الحجب
+class TrialBlockPage extends StatelessWidget {
+  const TrialBlockPage({super.key, required this.state, this.onRetry});
+  final TrialState state;
+  final Future<void> Function()? onRetry;
+  @override
+  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+    body: Center(child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 64, height: 64, decoration: BoxDecoration(color: warnInk.withValues(alpha: .12), shape: BoxShape.circle),
+          child: Icon(Icons.lock_clock_rounded, size: 34, color: warnInk)),
+        const SizedBox(height: 16),
+        Text(state.title, textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: navy)),
+        const SizedBox(height: 8),
+        Text(state.message, textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, height: 1.7, color: muted)),
+        const SizedBox(height: 20),
+        if (onRetry != null)
+          FilledButton.icon(
+            onPressed: () async { await onRetry!(); },
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('إعادة المحاولة'),
+            style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)),
+          ),
+      ]),
+    )),
+  ));
+}
+
 class SyncService {
   static bool running = false;
   /// بيتفعّل أثناء «حذف جميع بيانات الحساب» عشان المزامنة ما ترفعش البيانات تاني
@@ -6292,6 +6722,9 @@ class SyncService {
 
   /// اشتراك لحظي على التسع جداول: أي تغيير → سحب جزئي للجدول ده بس بعد ثانية.
   static void startRealtimeWatch() {
+    // الاشتراك اللحظي القديم مش مستخدم في نظام delta.
+    return;
+    // ignore: dead_code
     final client = Supabase.instance.client;
     final uid = client.auth.currentUser?.id;
     if (uid == null) return;
@@ -6388,6 +6821,9 @@ class SyncService {
   /// سحب دوري خفيف كل ١٥ ثانية وهو في المقدمة — شبكة أمان لو الاشتراك اللحظي مات.
   /// لو سحب سابق لسه شغال بيتخطى الدورة (مفيش تراكم).
   static void startPullTick() {
+    // المسار القديم (سحب بمؤشر لكل جدول) اتشال — المزامنة بقت delta بمؤشرات.
+    return;
+    // ignore: dead_code
     if (_pullTick != null) return;
     _pullTick = Timer.periodic(const Duration(seconds: 15), (_) async {
       if (paused || running || _tickBusy) return;
@@ -6600,6 +7036,10 @@ class SyncService {
   static Future<String?> syncNow() async {
     if (paused) return null;
     if (running) return null;
+    // المسار الجديد (delta) — مفيش dirty ولا طابور
+    final res = await DeltaSync.instance.sync();
+    if (res == null) lastSyncLabel = DateFormat('HH:mm').format(DateTime.now());
+    return res;
     if (!cloudReady) return 'بانتظار الاتصال بالإنترنت';
     final auth = Supabase.instance.client.auth;
     final user = auth.currentUser;
@@ -9194,6 +9634,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _refreshLocalUnread();
     _loadName();
     _loadNotifications();
+    _loadGate();
     // النت بيرجع في أي وقت: بنأعد المحاولة من غير ما نقفل التطبيق
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
     // فحص التحديث في الخلفية بعد أول رسم: ما بيوقفش فتح التطبيق ولا بيستنى الشبكة
@@ -9201,6 +9642,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   }
 
   AppReleaseInfo? _update;
+
+  // ---- بوابة الفترة التجريبية ----
+  TrialState _trial = const TrialState();
+  bool _gateReady = false;
+
+  Future<void> _loadGate() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final acct = await DeltaSync.instance.savedAccount(prefs);
+      final at = prefs.getInt(accountScopedKey('delta_account_at')) ?? 0;
+      final st = computeTrialState(acct, at);
+      if (mounted) setState(() { _trial = st; _gateReady = true; });
+    } catch (e) {
+      logIt('MartIQ gate: $e');
+      if (mounted) setState(() => _gateReady = true);
+    }
+  }
+
+  Future<void> _retryGate() async {
+    await SyncService.syncNow();
+    await _loadGate();
+  }
 
   Future<void> _checkForUpdate() async {
     final rel = await AppUpdater.instance.check();
@@ -9627,7 +10090,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
-          _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
+          ValueListenableBuilder<SyncProgress>(
+            valueListenable: DeltaSync.instance.progress,
+            builder: (_, sp, __) {
+              final busy = sp.running;
+              final failed = sp.phase == 'failed';
+              final subtitle = busy
+                  ? '${sp.label}${sp.total > 0 ? ' · ${sp.percent}%' : ''}'
+                  : sp.phase == 'done'
+                      ? sp.label
+                      : failed
+                          ? (sp.error ?? 'تعذرت المزامنة')
+                          : (SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}');
+              return _sideCard(
+                Icons.sync,
+                busy ? 'جارٍ المزامنة' : 'مزامنة الآن',
+                () async {
+                  Navigator.pop(context);
+                  final err = await SyncService.syncNow();
+                  if (!mounted) return;
+                  setState(() {});
+                  if (err != null) _showSyncError();
+                },
+                subtitle: subtitle,
+                tint: failed ? danger : null,
+                trailing: busy
+                    ? SizedBox(
+                        width: 40, height: 40,
+                        child: Stack(alignment: Alignment.center, children: [
+                          CircularProgressIndicator(value: sp.total > 0 ? sp.ratio : null, strokeWidth: 3, backgroundColor: line, color: brandFill),
+                          Text(sp.total > 0 ? '${sp.percent}%' : '', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: navy)),
+                        ]),
+                      )
+                    : null,
+              );
+            },
+          ),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
@@ -9638,7 +10136,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     );
   }
 
-  @override Widget build(BuildContext context) => PopScope(
+  @override Widget build(BuildContext context) {
+    if (_gateReady && _trial.blocked) return TrialBlockPage(state: _trial, onRetry: _retryGate);
+    return _buildHome(context);
+  }
+
+  Widget _buildHome(BuildContext context) => PopScope(
     // الرجوع: الحاسبة الأول، وبعدها أي تاب مش الرئيسية بيرجع للرئيسية،
     // ومن الرئيسية بيقفل التطبيق. الصفحات المفتوحة فوق بتتقفل لوحدها قبل كل ده.
     canPop: !_calcOpen && _safeTab == 0,
@@ -15316,7 +15819,7 @@ class NotesStore {
   }
 
   Future<int> create() async {
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     final id = await ShopDb.instance.db.insert('notes', {
       'note_key': newUuid(),
       'title': '',
@@ -15333,7 +15836,7 @@ class NotesStore {
   }
 
   Future<void> save(int id, {required String title, required String content, required String plainText}) async {
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await ShopDb.instance.db.update('notes', {
       'title': title,
       'content': content,
@@ -15345,7 +15848,7 @@ class NotesStore {
   }
 
   Future<void> remove(int id) async {
-    final now = DateTime.now().toIso8601String();
+    final now = utcIso(DateTime.now());
     await ShopDb.instance.db.update('notes', {'deleted': 1, 'updated_at': now, 'dirty': 1}, where: 'id = ?', whereArgs: [id]);
     revision.value++;
   }
