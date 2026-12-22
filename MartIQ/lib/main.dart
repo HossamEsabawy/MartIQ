@@ -6818,6 +6818,14 @@ class SyncService {
   static void setStep(String s) { step.value = s; _stepAt = DateTime.now(); }
   static int get stepSeconds => DateTime.now().difference(_stepAt).inSeconds;
 
+  /// متوسط زمن الصف الواحد في اللفة الحالية بالثواني — قياس حقيقي من الجهاز
+  /// نفسه، عشان نعرف إذا البطء من التطبيق ولا من رد الخادم.
+  static double? get averageRowSeconds {
+    final s = _runStartedAt;
+    if (s == null || _progressDone <= 0) return null;
+    return DateTime.now().difference(s).inMilliseconds / 1000.0 / _progressDone;
+  }
+
   static Future<String?> syncNow() async {
     if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، يرجى المحاولة بعد قليل'; return null; }
     if (running) {
@@ -7021,9 +7029,35 @@ class SyncService {
           prepared.add(row);
           payloads.add(payload);
         }
-        // الرفع صف صف — نفس مسار النسخة اللي كانت شغالة. الصف المرفوض بيتحجز
-        // في «السطور المرفوضة» وباقي الطابور بيكمل، فسطر واحد ما يوقفش الدورة.
+        // دفعات صغيرة (٢٠ صف) في طلب واحد: نفس عدد الرحلات بيقل ٢٠ مرة.
+        // لو الدفعة فشلت، الرجوع لصف صف بيكون على الدفعة دي بس — مش على الجدول
+        // كله زي 3.4.12 — فسطر واحد مرفوض ما يوقفش الطابور ولا يعلّق النسبة.
+        const int kChunk = 20;
+        final bulkOk = List<bool>.filled(payloads.length, false);
+        for (var s0 = 0; s0 < payloads.length; s0 += kChunk) {
+          final e0 = (s0 + kChunk < payloads.length) ? s0 + kChunk : payloads.length;
+          if (e0 - s0 < 2) continue;
+          setStep('رفع ${s0 + 1}-$e0 من ${payloads.length}');
+          final chunk = <Map<String, dynamic>>[for (var i = s0; i < e0; i++) payloads[i]];
+          try {
+            if (table == 'products') {
+              await withRetry(() => client.from(table).upsert(chunk, onConflict: 'user_id,code').timeout(const Duration(seconds: 30)));
+            } else {
+              await withRetry(() => client.from(table).upsert(chunk).timeout(const Duration(seconds: 30)));
+            }
+            for (var i = s0; i < e0; i++) {
+              bulkOk[i] = true;
+              done.add('${prepared[i]['sync_id']}');
+              _progressDone++;
+            }
+            _bumpProgress();
+          } catch (e) {
+            logIt('MartIQ sync: chunk $table ${s0 + 1}-$e0 failed, row by row: $e');
+          }
+        }
+        // الباقي (اللي الدفعة فشلت فيه) صف صف بنفس منطق التصنيف القديم
         for (var pi = 0; pi < payloads.length; pi++) {
+          if (bulkOk[pi]) continue;
           final row = prepared[pi];
           final payload = payloads[pi];
           setStep('رفع ${pi + 1}/${payloads.length}');
@@ -9399,7 +9433,8 @@ class SyncStatusButton extends StatelessWidget {
       valueListenable: SyncService.progress,
       builder: (_, p, __) {
         final err = !running && SyncService.lastErrorDetail.isNotEmpty;
-        final pct = (p * 100).clamp(0, 100).round();
+        final pv = (p * 100).clamp(0, 100).toDouble();
+        final pct = pv >= 10 ? pv.toStringAsFixed(0) : pv.toStringAsFixed(1);
         final Widget body = SizedBox(
           width: size,
           height: size,
@@ -9417,7 +9452,7 @@ class SyncStatusButton extends StatelessWidget {
                 child: CircularProgressIndicator(value: p <= 0 ? null : p, strokeWidth: 3, backgroundColor: line, color: brandFill),
               ),
             if (running)
-              Text('$pct%', style: TextStyle(fontSize: size * 0.28, fontWeight: FontWeight.w800, color: navy, height: 1))
+              Text('$pct%', style: TextStyle(fontSize: size * (pv >= 10 ? 0.28 : 0.22), fontWeight: FontWeight.w800, color: navy, height: 1))
             else if (err)
               Icon(Icons.priority_high_rounded, size: size * 0.5, color: danger)
             else
@@ -9610,8 +9645,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   String _syncStepText() {
     final st = SyncService.step.value;
     if (st.isEmpty) return 'جارٍ رفع التغييرات المحلية…';
+    final parts = <String>[st];
     final sec = SyncService.stepSeconds;
-    return sec >= 2 ? '$st · $sec ث' : st;
+    if (sec >= 2) parts.add('$sec ث');
+    final avg = SyncService.averageRowSeconds;
+    if (avg != null && avg > 0) parts.add('متوسط ${avg.toStringAsFixed(1)} ث/صف');
+    return parts.join(' · ');
   }
 
   /// مزامنة من ضغطة المستخدم: مفيش أي إشعار نجاح — الحالة بتظهر في الدايرة.
