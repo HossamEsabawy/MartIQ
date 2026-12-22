@@ -14071,7 +14071,7 @@ class _StockPageState extends State<StockPage> {
   Future<void> _lookupSource(String code) async {
     final hit = await ShopDb.instance.findSourceProduct(code);
     if (!mounted) return;
-    if (hit == null) { _toast('هذا الكود غير موجود في مصدري'); return; }
+    if (hit == null) { _toast('هذا الكود غير موجود في أكواد الأصناف'); return; }
     _toast('${hit['product_name']}');
   }
 
