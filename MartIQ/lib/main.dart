@@ -3713,6 +3713,10 @@ class ShopDb {
     await prefs.setBool(accountScopedKey('pending_full_pull'), false);
     await prefs.remove(accountScopedKey('pending_full_pull_tries'));
     await prefs.remove(accountScopedKey('last_sync_label'));
+    // مؤشرات نظام دلتا كمان: من غير كده أي صف محلي أقدم من آخر رفعة
+    // مستحيل يترفع، والمزامنة تقول «رفع 0» والجهاز مليان بيانات
+    await prefs.remove(accountScopedKey('delta_cursors'));
+    await prefs.remove(accountScopedKey('delta_initialized'));
   }
 
   /// تصفير كل المبيعات: حذف ناعم بيتزامن مع السحابة، من غير أي تغيير في المخزون.
@@ -3956,6 +3960,7 @@ class ShopDb {
     // فحص القيم قبل أي كتابة: ملف فيه قيمة مش منطقية مايلمسش الداتابيز خالص
     final badValue = backupValueError(data);
     if (badValue != null) throw Exception(badValue);
+    final restoreStamp = utcIso(DateTime.now());
     await db.transaction((txn) async {
       await txn.delete('sales'); await txn.delete('stock_moves'); await txn.delete('expenses'); await txn.delete('products');
       // ملفات قديمة ملهاش 'returns' أو حسابات العملاء والموردين — بنسيب اللي على الجهاز زي ما هو في الحالة دي
@@ -3977,7 +3982,12 @@ class ShopDb {
               // الصف الجاي من نسخة احتياطية لازم يتزامن: الملف بيتعمل من صفوف
               // متزامنة (dirty = 0)، فلو سبناه زي ما هو الطابور يبقى فاضي والرفع
               // ما يحصلش أبدًا والمزامنة تقول «تمت» والسيرفر فاضي.
-              if (kSyncTables.contains(table)) item['dirty'] = 1;
+              if (kSyncTables.contains(table)) {
+                item['dirty'] = 1;
+                // نظام دلتا بيعتمد على updated_at مش على dirty: من غير الختم ده
+                // الصفوف المستعادة (بتواريخ قديمة) عمرها ما تترفع
+                item['updated_at'] = restoreStamp;
+              }
               await txn.insert(table, item, conflictAlgorithm: ConflictAlgorithm.replace);
             }
           }
@@ -6560,6 +6570,27 @@ class DeltaSync {
     } finally {
       running = false;
     }
+  }
+
+  /// رفع كامل: بيختم كل الصفوف المحلية بوقت الآن ويصفّر مؤشرات الرفع،
+  /// فأول مزامنة بعدها بترفع كل حاجة على السحابة من جديد.
+  Future<int> forceFullUpload() async {
+    final prefs = await SharedPreferences.getInstance();
+    final db = ShopDb.instance;
+    final stamp = utcIso(DateTime.now());
+    var n = 0;
+    for (final t in ShopDb.syncTables) {
+      try {
+        n += await db.db.update(t, {'updated_at': stamp, 'dirty': 1});
+      } catch (e) {
+        logIt('MartIQ force upload $t: $e');
+      }
+    }
+    await prefs.remove(accountScopedKey(_ck('cursors')));
+    await prefs.setBool(accountScopedKey(_ck('initialized')), true);
+    await prefs.remove(accountScopedKey('last_pull'));
+    logIt('MartIQ force upload: stamped $n rows');
+    return n;
   }
 
   /// جسم الصف اللي بيتبعت للسيرفر
@@ -12482,6 +12513,35 @@ class BackupSettingsPage extends StatelessWidget {
         subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text('استبدال البيانات الحالية من ملف سابق', style: TextStyle(color: muted, fontSize: 11.5))),
         trailing: Icon(Icons.chevron_left, color: muted),
         onTap: onRestore,
+      )),
+      const SizedBox(height: 12),
+      Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        leading: Icon(Icons.cloud_upload_outlined, color: sage),
+        title: Text('إعادة رفع كل البيانات للسحابة', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5)),
+        subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text('يرفع كل ما على الجهاز من جديد — يفيد لو المزامنة قالت «رفع 0» والسحابة فاضية', style: TextStyle(color: muted, fontSize: 11.5))),
+        trailing: Icon(Icons.chevron_left, color: muted),
+        onTap: () async {
+          final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+            backgroundColor: card,
+            titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
+            contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
+            title: const Text('إعادة رفع كل البيانات'),
+            content: const Text('هيتم رفع كل الصفوف الموجودة على الجهاز للسحابة من جديد، وتحتاج اتصال بالإنترنت. البيانات على الجهاز مش هتتغير.', style: TextStyle(fontSize: 13.5, height: 1.7)),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('ابدأ الرفع')),
+            ],
+          ));
+          if (ok != true) return;
+          final n = await DeltaSync.instance.forceFullUpload();
+          final err = await SyncService.syncNow();
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            duration: const Duration(seconds: 4),
+            content: Text(err == null ? 'تم رفع $n صف من الجهاز' : err.split('\n').first),
+          ));
+        },
       )),
       const SizedBox(height: 12),
       Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: ListTile(
