@@ -452,11 +452,9 @@ class InviteDecision {
   final DateTime? expiresAt;
   final DateTime? serverNow;
   final String code;
-  /// الوصول الحالي بالتجربة المجانية (مش كود مدفوع)
-  final bool trial;
   /// رد ناقص أو «سليم» من غير تاريخ انتهاء
   final bool incomplete;
-  const InviteDecision({required this.blocked, required this.reason, this.expiresAt, this.serverNow, this.code = '', this.trial = false, this.incomplete = false});
+  const InviteDecision({required this.blocked, required this.reason, this.expiresAt, this.serverNow, this.code = '', this.incomplete = false});
 }
 
 InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
@@ -465,11 +463,9 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
   DateTime? until;
   DateTime? serverNow;
   var code = fallbackCode;
-  var trial = false;
   if (res is Map) {
     final v = res['valid'];
     if (v is bool) valid = v;
-    trial = res['trial'] == true;
     reason = '${res['reason'] ?? ''}'.trim();
     until = DateTime.tryParse('${res['expires_at'] ?? ''}');
     serverNow = DateTime.tryParse('${res['server_now'] ?? ''}');
@@ -482,7 +478,7 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
   }
   // مفيش «سليم» افتراضي ومفيش تاريخ مخترع: أي رد مش مفهوم = مقفول
   if (valid == null || (valid == true && until == null)) {
-    return InviteDecision(blocked: true, reason: 'unknown', code: code, trial: trial, incomplete: true);
+    return InviteDecision(blocked: true, reason: 'unknown', code: code, incomplete: true);
   }
   final expired = inviteExpiredAt(until, serverNow ?? DateTime.now());
   return InviteDecision(
@@ -491,7 +487,6 @@ InviteDecision decideInviteFromServer(Object? res, {String fallbackCode = ''}) {
     expiresAt: until,
     serverNow: serverNow,
     code: code,
-    trial: trial,
   );
 }
 
@@ -600,7 +595,7 @@ Future<bool> confirmAdminPassword(BuildContext context, String title) async {
   return ok == true;
 }
 
-const String kGenericError = 'حدثت مشكلة، يرجى إعادة المحاولة';
+const String kGenericError = 'حدثت مشكلة، حاول مرة أخرى';
 
 /// دخول السحابة من نفس شاشة التطبيق، مع قفل المحاولات على السيرفر.
 Future<AuthResponse> martiqSignIn({
@@ -692,8 +687,6 @@ class PinLock {
   bool everSet = false;
   /// العلامة موجودة والنسخة مش موجودة: مفيش دخول قبل تأكيد السيرفر.
   bool needsServerConfirm = false;
-  /// السيرفر رد علينا برد واضح عن رمز القفل؟ (بيتحكم في إعادة السؤال وفي إنشاء رمز جديد)
-  bool serverAnswered = false;
   /// رسالة فوق الرمز لما القفل يتغيّر من جهاز تاني.
   String lockNotice = '';
   /// ساعة مونوتونيك: الوقت اللي فات بيتقاس بالساعة دي، مش بساعة الجهاز.
@@ -780,29 +773,11 @@ class PinLock {
     fails = f;
     blockUntilMs = (b.isEmpty) ? 0 : (int.tryParse(b) ?? 0);
     everSet = ever || v.isNotEmpty;
-    // العلامة موجودة والنسخة مش موجودة (التخزين المشفر ضاع): نتعامل معاها كأن مفيش قفل
-    // بدل ما نقفل التطبيق على المستخدم، والعلامة تتمسح عشان ما تتكررش.
-    if (everSet && verifier.isEmpty) {
-      logIt('MartIQ lock: marker without verifier, clearing it');
-      everSet = false;
-      await _clearPinMarker();
-    }
-    needsServerConfirm = false;
-    hasPin = verifier.isNotEmpty;
+    needsServerConfirm = everSet && verifier.isEmpty;
+    hasPin = verifier.isNotEmpty || everSet;
     ready = true;
     unlocked = !hasPin;
     if (v.isNotEmpty) await _writeSecure();
-  }
-
-  /// بتمسح علامة «فيه رمز قفل» من المشفر ومن التفضيلات — بعد ما تبقى مفيش نسخة تحقق.
-  Future<void> _clearPinMarker() async {
-    try { await lockStore.delete(accountScopedKey('pin_ever_set')); } catch (e) { logIt('MartIQ lock marker secure: $e'); }
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.remove(accountScopedKey('pin_was_set'));
-    } catch (e) {
-      logIt('MartIQ lock marker prefs: $e');
-    }
   }
 
   Future<bool> _writeSecure() async {
@@ -840,12 +815,8 @@ class PinLock {
 
   Future<void> _saveLocal() async {
     await _writeSecure();
-    if (everSet && verifier.isEmpty) {
-      everSet = false;
-      await _clearPinMarker();
-    }
-    needsServerConfirm = false;
-    hasPin = verifier.isNotEmpty;
+    needsServerConfirm = everSet && verifier.isEmpty;
+    hasPin = verifier.isNotEmpty || everSet;
   }
 
   /// مسح كل مفاتيح القفل من المخزن المشفر (إيقاف القفل أو مسحه من السيرفر).
@@ -902,7 +873,6 @@ class PinLock {
     try {
       final res = await Supabase.instance.client.rpc('app_lock_get').timeout(const Duration(seconds: 12));
       if (res is! Map) return false;
-      serverAnswered = true;
       final serverHas = res['has_pin'] == true;
       final serverVersion = (res['version'] is num) ? (res['version'] as num).toInt() : 0;
       if (!serverHas) {
@@ -1206,7 +1176,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
         busy = false;
         if (!ok) {
           final w = PinLock.instance.waitLeftSec;
-          error = w > 0 ? 'رمز غير صحيح. انتظر ${w > 60 ? '${(w / 60).ceil()} دقيقة' : '$w ثانية'}' : 'رمز غير صحيح، أعد المحاولة';
+          error = w > 0 ? 'رمز غلط. استنى ${w > 60 ? '${(w / 60).ceil()} دقيقة' : '$w ثانية'}' : 'رمز غير صحيح، أعد المحاولة';
           current = '';
         }
       });
@@ -1231,7 +1201,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
         setState(() {
           busy = false;
           if (ok) { step = 'new'; current = ''; error = ''; }
-          else { error = 'الرمز الحالي غير صحيح'; current = ''; }
+          else { error = 'الرمز الحالي غلط'; current = ''; }
         });
         return;
       }
@@ -1287,7 +1257,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
       SizedBox(width: 210, child: FilledButton(
         onPressed: busy ? null : _confirmFromServer,
         style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 48)),
-        child: busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Text('أعد المحاولة', style: TextStyle(fontWeight: FontWeight.bold)),
+        child: busy ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: onBrand)) : const Text('حاول مرة أخرى', style: TextStyle(fontWeight: FontWeight.bold)),
       )),
       SizedBox(height: 20, child: error.isEmpty ? null : Text(error, style: TextStyle(fontSize: 12, color: danger))),
       const Spacer(flex: 1),
@@ -1493,15 +1463,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   Future<void> _toggle(bool on) async {
     if (on == lockOn) return;
     // السويتش مجرد اختيار: بيشغّل الحقول ويخفّي التعتيم، ومش بيفتح أي شاشة ولا نافذة.
-    if (on) {
-      // مينفعش نعمل رمز جديد وإحنا مش متأكدين إن مفيش رمز قديم على الحساب
-      if (!PinLock.instance.serverAnswered) {
-        setState(() => error = 'تعذر التحقق من رمز القفل، تحقق من الاتصال وأعد المحاولة');
-        return;
-      }
-      setState(() { lockOn = true; error = ''; });
-      return;
-    }
+    if (on) { setState(() { lockOn = true; error = ''; }); return; }
     // مفيش رمز محفوظ أصلاً؟ يتطفي على طول من غير كلمة مرور.
     if (!PinLock.instance.hasPin) { setState(() { lockOn = false; error = ''; }); return; }
     final pwText = await _askPassword();
@@ -1534,16 +1496,11 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   }
 
   Future<void> _save() async {
-    // مفيش رد واضح من السيرفر؟ مينفعش نعمل رمز — ممكن يكون فيه رمز قديم على الحساب
-    if (!PinLock.instance.serverAnswered) {
-      setState(() => error = 'تعذر التحقق من رمز القفل، تحقق من الاتصال وأعد المحاولة');
-      return;
-    }
     // مفيش رمز قبل كده؟ مفيش «رمز حالي» نتأكد منه — أول رمز بيتعمل هنا.
     final had = PinLock.instance.hasPin;
     final a = cur.text.trim(), b = next.text.trim(), c = confirm.text.trim();
     if (b.length != PinLock.pinLen || c.length != PinLock.pinLen || (had && a.length != PinLock.pinLen)) {
-      setState(() => error = 'الرمز من ٦ أرقام');
+      setState(() => error = 'الرمز ٦ أرقام');
       return;
     }
     if (b != c) { setState(() => error = 'الرمزان غير متطابقين'); return; }
@@ -1552,7 +1509,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
     if (had) {
       final ok = await PinLock.instance.check(a);
       if (!ok) {
-        if (mounted) setState(() { busy = false; error = 'الرمز الحالي غير صحيح'; });
+        if (mounted) setState(() { busy = false; error = 'الرمز الحالي غلط'; });
         return;
       }
     }
@@ -1580,7 +1537,7 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
             Switch(value: lockOn, onChanged: busy ? null : (v) => _toggle(v)),
           ]),
           const SizedBox(height: 2),
-          Text('الرمز من ٦ أرقام، ونفس الرمز مطلوب على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted, height: 1.4)),
+          Text('الرمز ٦ أرقام، ونفس الرمز مطلوب على كل أجهزة الحساب', style: TextStyle(fontSize: 11.5, color: muted, height: 1.4)),
           const SizedBox(height: 12),
           // الحقول دي مالهاش معنى والقفل مطفي: بتتقفل وتخف وتتحول لرمادي
           Opacity(opacity: lockOn ? 1 : .45, child: IgnorePointer(ignoring: !lockOn, child: Column(children: [
@@ -1926,7 +1883,7 @@ String friendlyError(Object e) {
     'retryablefetch', 'dns', 'offline',
   ];
   if (netSigns.any(m.contains)) {
-    return 'الاتصال بالإنترنت ضعيف حاليًا. يرجى المحاولة بعد قليل، وإن استمرت المشكلة فتحقق من الاتصال';
+    return 'الاتصال بالإنترنت ضعيف الآن. حاول بعد قليل، وإن استمرت المشكلة فتحقق من الاتصال';
   }
   if (m.contains('already registered') || m.contains('already been registered') || m.contains('user already exists')) {
     return 'هذا البريد مسجل من قبل، جرب تسجيل الدخول';
@@ -1936,13 +1893,13 @@ String friendlyError(Object e) {
   }
   if (m.contains('invalid login credentials')) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
   if (m.contains('invalid format') || m.contains('unable to validate email')) return 'هذا البريد الإلكتروني غير صحيح، راجع كتابته';
-  if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، يرجى المحاولة بعد قليل';
+  if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، حاول بعد قليل';
   if (m.contains('email not confirmed')) return 'البريد الإلكتروني غير مؤكد. اكتب الكود الذي وصلك على بريدك';
   if (m.contains('same_password') || m.contains('should be different from the old password') || m.contains('different from the old')) {
     return 'لا يمكن استخدام كلمة مرور قديمة';
   }
   if (m.contains('weak_password') || m.contains('weak password') || m.contains('password should be')) return 'كلمة المرور ضعيفة، اختر واحدة أقوى';
-  if (m.contains('rate limit') || m.contains('too many') || m.contains('only request this after')) return 'محاولات كثيرة، يرجى الانتظار قليلًا ثم إعادة المحاولة';
+  if (m.contains('rate limit') || m.contains('too many') || m.contains('only request this after')) return 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى';
   if (m.contains('sqlite') || m.contains('databaseexception') || m.contains('no such column') || m.contains('no such table') || m.contains('database is locked')) {
     return 'توجد مشكلة في بيانات التطبيق على الهاتف. أغلق التطبيق وافتحه مرة أخرى، وإن استمرت المشكلة فتواصل معنا';
   }
@@ -2217,7 +2174,7 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
               SizedBox(height: 8),
               Text(shortErrorLine('${snap.error}'), textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: navy, height: 1.5, fontSize: 12.5)),
               const SizedBox(height: 16),
-              FilledButton(onPressed: _retry, child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('أعد المحاولة', style: TextStyle(fontWeight: FontWeight.bold)))),
+              FilledButton(onPressed: _retry, child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('حاول مرة أخرى', style: TextStyle(fontWeight: FontWeight.bold)))),
               const SizedBox(height: 10),
               ExpansionTile(
                 title: const Text('تفاصيل', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
@@ -2636,16 +2593,7 @@ Future<void> ensureOrderNumbers(DatabaseExecutor d) async {
 
 /// جداول وأعمدة المخزون على السيرفر: صفوف مرفوضة + علامة «مرفوضة» على البيعة + نوع الحركة.
 Future<void> ensureStockTables(Database d) async {
-  await d.execute('CREATE TABLE IF NOT EXISTS sync_rejects(sync_id TEXT PRIMARY KEY, table_name TEXT, code TEXT, qty REAL, server_code TEXT, server_message TEXT, created_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1, given_up INTEGER NOT NULL DEFAULT 0)');
-  // نسخ قديمة: نضيف عمودي المحاولات لو مش موجودين
-  try {
-    final rc = await d.rawQuery('PRAGMA table_info(sync_rejects)');
-    final rn = rc.map((c) => '${c['name']}').toSet();
-    if (!rn.contains('attempts')) await d.execute('ALTER TABLE sync_rejects ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1');
-    if (!rn.contains('given_up')) await d.execute('ALTER TABLE sync_rejects ADD COLUMN given_up INTEGER NOT NULL DEFAULT 0');
-  } catch (e) {
-    logIt('MartIQ ensure reject columns: $e');
-  }
+  await d.execute('CREATE TABLE IF NOT EXISTS sync_rejects(sync_id TEXT PRIMARY KEY, table_name TEXT, code TEXT, qty REAL, server_code TEXT, server_message TEXT, created_at TEXT NOT NULL)');
   try {
     final cols = await d.rawQuery('PRAGMA table_info(sales)');
     final names = cols.map((c) => '${c['name']}').toSet();
@@ -2685,16 +2633,6 @@ Future<void> ensureSyncColumns(Database d) async {
     if ((t == 'expenses' || t == 'customers' || t == 'suppliers') && !names.contains('paid')) await d.execute('ALTER TABLE $t ADD COLUMN paid INTEGER NOT NULL DEFAULT 0');
     // مردود اتسجل قبل بداية المخزون على السيرفر: بيتحسب في الأرباح بس من غير حركة مخزون
     if (t == 'returns' && !names.contains('stock_applied')) await d.execute('ALTER TABLE returns ADD COLUMN stock_applied INTEGER NOT NULL DEFAULT 1');
-  }
-  // فهارس المزامنة: الدورة بتقرا الصفوف المتغيّرة بس (dirty = 1) وبتدوّر بالمفتاح،
-  // فمن غير الفهرس كل لفة بتعمل مسح كامل للجدول.
-  for (final t in kSyncTables) {
-    try {
-      await d.execute('CREATE INDEX IF NOT EXISTS idx_${t}_dirty ON $t(dirty)');
-      await d.execute('CREATE INDEX IF NOT EXISTS idx_${t}_sync ON $t(sync_id)');
-    } catch (e) {
-      logIt('MartIQ sync index $t: $e');
-    }
   }
   await d.execute('CREATE TABLE IF NOT EXISTS notif_cache(id TEXT PRIMARY KEY, title TEXT, body TEXT, created_at TEXT, user_id TEXT)');
   await ensureReturnsTable(d);
@@ -2808,41 +2746,13 @@ Future<Map<String, Object?>> saleReturnRows(Database db, {required String code, 
 
 /// بتدي sync_id لكل صف لسه من غير واحد، بمفتاح الجدول الصح
 Future<void> backfillSyncIds(Database db) async {
-  // معاملة واحدة: ٢٠٠٠ تحديث منفصلين كانوا بياخدوا ثواني طويلة على الهاتف
-  // وبيخلّوا المزامنة تفضل على صفر من غير ما تبدأ رفع.
-  await db.transaction((txn) async {
-    for (final t in kSyncTables) {
-      final key = kSyncKeyColumn[t] ?? 'id';
-      final rows = await txn.query(t, columns: [key], where: "sync_id IS NULL OR sync_id = ''");
-      for (final r in rows) {
-        await txn.update(t, {'sync_id': newUuid()}, where: "(sync_id IS NULL OR sync_id = '') AND $key = ?", whereArgs: [r[key]]);
-      }
+  for (final t in kSyncTables) {
+    final key = kSyncKeyColumn[t] ?? 'id';
+    final rows = await db.query(t, columns: [key], where: 'sync_id IS NULL');
+    for (final r in rows) {
+      await db.update(t, {'sync_id': newUuid()}, where: 'sync_id IS NULL AND $key = ?', whereArgs: [r[key]]);
     }
-  });
-}
-
-/// تصليح مفاتيح الصفوف المكررة: صفين بنفس sync_id بيخلّوا السيرفر يرفض الدفعة كلها
-/// (duplicate key on the primary key) فمفيش صف بيترفع. بيتنفذ مرة واحدة لكل حساب
-/// في معاملة واحدة، وبعد كده العلامة في التفضيلات بتمنع تكراره كل لفة.
-Future<int> dedupeSyncIds(Database db) async {
-  var fixed = 0;
-  await db.transaction((txn) async {
-    for (final t in kSyncTables) {
-      final key = kSyncKeyColumn[t] ?? 'id';
-      final dupes = await txn.rawQuery(
-          "SELECT sync_id FROM $t WHERE sync_id IS NOT NULL AND sync_id <> '' GROUP BY sync_id HAVING COUNT(*) > 1");
-      for (final d in dupes) {
-        final sid = '${d['sync_id']}';
-        final same = await txn.query(t, columns: [key], where: 'sync_id = ?', whereArgs: [sid], orderBy: '$key ASC');
-        for (var i = 1; i < same.length; i++) {
-          await txn.update(t, {'sync_id': newUuid(), 'dirty': 1},
-              where: 'sync_id = ? AND $key = ?', whereArgs: [sid, same[i][key]]);
-          fixed++;
-        }
-      }
-    }
-  });
-  return fixed;
+  }
 }
 
 final RegExp kEmailPattern = RegExp(r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$');
@@ -3135,38 +3045,18 @@ class ShopDb {
   Future<void> destroyLocal() async {
     final dir = await getApplicationDocumentsDirectory();
     final target = p.join(dir.path, fileNameFor(_accountKey));
-    final parked = p.join(dir.path, '${fileNameFor(_accountKey).replaceFirst('.db', '')}.other.db');
     try { await _db?.close(); } catch (e) { logIt('MartIQ db close: $e'); }
     _db = null;
-    for (final path in [target, parked]) {
-      try {
-        final f = File(path);
-        if (await f.exists()) await f.delete();
-      } catch (e) {
-        logIt('MartIQ db delete: $e');
-      }
+    try {
+      final f = File(target);
+      if (await f.exists()) await f.delete();
+    } catch (e) {
+      logIt('MartIQ db delete: $e');
     }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('db_migrated_v1');
     } catch (_) {}
-  }
-
-  /// مسح أي ملف بيانات حساب تاني على الجهاز (حساب اتشال أو الخروج مات في نصه).
-  Future<void> sweepAccountFiles() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final files = dir.listSync();
-      for (final f in files) {
-        final name = p.basename(f.path);
-        if (!f.path.endsWith('.db')) continue;
-        final isAccount = RegExp(r'^martiq_[0-9a-f]{16}(\.other)?\.db$').hasMatch(name);
-        if (!isAccount) continue;
-        try { await f.delete(); } catch (e) { logIt('MartIQ db sweep: $e'); }
-      }
-    } catch (e) {
-      logIt('MartIQ db sweep list: $e');
-    }
   }
 
   /// إعادة الفتح على حساب تاني: نفس المسار الوحيد.
@@ -3301,24 +3191,15 @@ class ShopDb {
   /// أحدث عمليات البيع للسجل.
   /// بيسجل صف ات رفضه السيرفر عشان يفضل معروف وميتعادش.
   Future<void> recordReject({required String table, required Map<String, Object?> row, required String serverCode, required String message}) async {
-    final syncId = '${row['sync_id']}';
-    // سقف المحاولات: الصف بيتحجز ومعاه عدّاد. بعد ٣ محاولات بيتعلّم «مرفوض نهائيًا»
-    // فمايتعادش تلقائيًا، والدورة بتكمل وتوصل ١٠٠٪ بدل ما تلف على نفس السطر.
-    await db.rawInsert(
-      'INSERT INTO sync_rejects(sync_id, table_name, code, qty, server_code, server_message, created_at, attempts, given_up) '
-      'VALUES(?,?,?,?,?,?,?,1,0) '
-      'ON CONFLICT(sync_id) DO UPDATE SET table_name=excluded.table_name, code=excluded.code, qty=excluded.qty, '
-      'server_code=excluded.server_code, server_message=excluded.server_message, created_at=excluded.created_at, '
-      'attempts = sync_rejects.attempts + 1, '
-      'given_up = CASE WHEN sync_rejects.attempts + 1 >= 3 THEN 1 ELSE 0 END',
-      [syncId, table, '${row['code'] ?? ''}', numOf(row['qty']), serverCode, message, DateTime.now().toIso8601String()],
-    );
-    try {
-      final a = await db.query('sync_rejects', where: 'sync_id = ?', whereArgs: [syncId]);
-      if (a.isNotEmpty && ((a.first['given_up'] as int?) ?? 0) == 1) {
-        logIt('MartIQ sync: row given up after 3 attempts ($table $syncId)');
-      }
-    } catch (_) {}
+    await db.insert('sync_rejects', {
+      'sync_id': '${row['sync_id']}',
+      'table_name': table,
+      'code': '${row['code'] ?? ''}',
+      'qty': numOf(row['qty']),
+      'server_code': serverCode,
+      'server_message': message,
+      'created_at': DateTime.now().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   /// إعادة صف محجوز في sync_rejects لطابور المزامنة تاني — بحالة نظيفة:
@@ -3832,11 +3713,7 @@ class ShopDb {
     };
   }
 
-  /// حجم الدفعة: ٢٠٠ صف — السيرفر بيرد في حوالي ١.٤ ثانية، فالـ٢٠٠٠ صف بتبقى ١٠ دفعات.
-  // دفعة كبيرة: ٢٠٠٠ صف لكل جدول في اللفة. قياس فعلي على الخادم: ٢٠٠٠ صف
-  // في طلب واحد = ٣.٥ ثانية.
-  static const int kPushBatch = 2000;
-  Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = kPushBatch}) {
+  Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = 50}) {
     // products مفتاحه code وملهاش عمود id خالص — الترتيب لازم يبقى على المفتاح الحقيقي
     final key = kSyncKeyColumn[table] ?? 'id';
     // الصفوف المحجوزة في sync_rejects مش بتترفع تاني لحد ما تتعاد يدوي،
@@ -3994,6 +3871,11 @@ class ShopDb {
             final row = Map<String, dynamic>.from(raw);
             // الصفوف بتوصل بأعمدة السيرفر؛ applyRemoteRow بيعرف يتعامل معاها
             await applyRemoteRow(table, row, entry.value, exec: txn);
+            // applyRemoteRow بيحط dirty = 0 لأنه للصفوف الجاية من السيرفر؛
+            // صفوف الأرشيف جاية من ملف، فلازم تترفع.
+            if (kSyncTables.contains(table)) {
+              await txn.update(table, {'dirty': 1}, where: 'sync_id = ?', whereArgs: ['${row['id']}']);
+            }
             n++;
           }
         }
@@ -4034,9 +3916,6 @@ class ShopDb {
     // فحص القيم قبل أي كتابة: ملف فيه قيمة مش منطقية مايلمسش الداتابيز خالص
     final badValue = backupValueError(data);
     if (badValue != null) throw Exception(badValue);
-    // اسم الجدول اللي وقفت عنده الاستعادة: بيتحط في نص الخطأ عشان التشخيص يبقى من أول مرة
-    var restoreTable = '';
-    try {
     await db.transaction((txn) async {
       await txn.delete('sales'); await txn.delete('stock_moves'); await txn.delete('expenses'); await txn.delete('products');
       // ملفات قديمة ملهاش 'returns' أو حسابات العملاء والموردين — بنسيب اللي على الجهاز زي ما هو في الحالة دي
@@ -4048,24 +3927,17 @@ class ShopDb {
       onProgress?.call(0.15);
       var tablesDone = 0;
       for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products']) {
-        restoreTable = table;
         final values = data[table];
         if (values is List) {
-          // أعمدة الجدول على الجهاز: أي عمود في الملف مش موجود هنا بيتشال، بدل ما صف واحد
-          // يوقّع الاستعادة كلها (كان كده مع source_products اللي مالوش عمود sync_id).
-          final cols = await txn.rawQuery('PRAGMA table_info($table)');
-          final allowed = cols.map((c) => '${c['name']}').toSet();
-          final hasSyncId = allowed.contains('sync_id');
           for (final row in values) {
             if (row is Map) {
               final item = Map<String, Object?>.from(row.map((k, v) => MapEntry(k.toString(), v)));
-              item.removeWhere((k, _) => !allowed.contains(k));
               // حركات المخزون الجاية من نسخة احتياطية متطبقة أصلاً: منخليش السيرفر يخصمها تاني
-              if (table == 'stock_moves' && allowed.contains('restored')) item['restored'] = 1;
-              // أي صف جاي من ملف لازم يترفع للحساب الحالي: قيمة dirty اللي في الملف مش مرجع
-              // (نسخة من جهاز متزامن بتبقى dirty = 0، فالصفوف كانت بتدخل من غير ما تترفع أبدًا)
-              if (allowed.contains('dirty')) item['dirty'] = 1;
-              if (hasSyncId && '${item['sync_id'] ?? ''}'.trim().isEmpty) item['sync_id'] = newUuid();
+              if (table == 'stock_moves') item['restored'] = 1;
+              // الصف الجاي من نسخة احتياطية لازم يتزامن: الملف بيتعمل من صفوف
+              // متزامنة (dirty = 0)، فلو سبناه زي ما هو الطابور يبقى فاضي والرفع
+              // ما يحصلش أبدًا والمزامنة تقول «تمت» والسيرفر فاضي.
+              if (kSyncTables.contains(table)) item['dirty'] = 1;
               await txn.insert(table, item, conflictAlgorithm: ConflictAlgorithm.replace);
             }
           }
@@ -4078,9 +3950,6 @@ class ShopDb {
       onProgress?.call(0.82);
       await ensureOrderNumbers(txn);
     });
-    } catch (e) {
-      throw Exception('[${restoreTable.isEmpty ? 'بداية' : restoreTable}] $e');
-    }
     // العدد الحقيقي على الجهاز بعد الاستعادة — مش طول القائمة اللي في الملف
     final counts = <String, int>{};
     final short = <String>[];
@@ -4176,20 +4045,20 @@ String? _rowValueError(String table, Map row, int index) {
     final field = '${cell.key}';
     final v = cell.value;
     if (v == null) {
-      if (_kRequiredFields.contains('$table.$field')) return 'الملف يحتوي على بيانات ناقصة في $where.';
+      if (_kRequiredFields.contains('$table.$field')) return 'الملف فيه بيانات ناقصة في $where.';
       continue;
     }
     if (v is bool) continue;
     if (v is num) {
       final d = v.toDouble();
-      if (!d.isFinite || d.abs() > 1e12) return 'الملف يحتوي على رقم غير منطقي في $where.';
+      if (!d.isFinite || d.abs() > 1e12) return 'الملف فيه رقم غير منطقي في $where.';
       if (d < 0 && _kNonNegativeFields.contains('$table.$field')) return 'يحتوي الملف على رقم سالب غير منطقي في $where.';
       continue;
     }
     if (v is String) {
-      if (v.length > _textCapFor(field)) return 'الملف يحتوي على نص أطول من المسموح في $where.';
+      if (v.length > _textCapFor(field)) return 'الملف فيه نص أطول من المسموح في $where.';
       for (final r in v.runes) {
-        if (r < 0x20 && r != 0x09 && r != 0x0a && r != 0x0d) return 'الملف يحتوي على نص به حروف غير مسموحة في $where.';
+        if (r < 0x20 && r != 0x09 && r != 0x0a && r != 0x0d) return 'الملف فيه نص فيه حروف غير مسموحة في $where.';
       }
       if ((field == 'created_at' || field == 'updated_at') && v.trim().isNotEmpty) {
         // تاريخ الحدث نفسه: مايعديش الخمس دقايق الجاية
@@ -4200,10 +4069,10 @@ String? _rowValueError(String table, Map row, int index) {
         final t = DateTime.tryParse(v.trim());
         if (t == null || t.year < 2000 || t.year > 2100) return 'يحتوي الملف على تاريخ غير منطقي في $where.';
       }
-      if (v.trim().isEmpty && _kRequiredFields.contains('$table.$field')) return 'الملف يحتوي على بيانات ناقصة في $where.';
+      if (v.trim().isEmpty && _kRequiredFields.contains('$table.$field')) return 'الملف فيه بيانات ناقصة في $where.';
       continue;
     }
-    return 'الملف يحتوي على قيمة غير مدعومة في $where.';
+    return 'الملف فيه قيمة غير مدعومة في $where.';
   }
   return null;
 }
@@ -4380,13 +4249,13 @@ class SupabaseAuthRepository implements AuthRepository {
     if (m.contains('invalid login credentials')) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
     if (m.contains('invalid format') || m.contains('unable to validate email')) return 'هذا البريد الإلكتروني غير صحيح، راجع كتابته';
     if (m.contains('email not confirmed')) return 'يجب تأكيد بريدك الإلكتروني قبل المتابعة';
-    if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، يرجى المحاولة بعد قليل';
+    if (m.contains('database error saving new user')) return 'رفض الخادم إنشاء الحساب، حاول بعد قليل';
     if (m.contains('user already registered') || m.contains('already been registered')) return 'اسم المستخدم مستخدم بالفعل';
     if (m.contains('same_password') || m.contains('should be different from the old password') || m.contains('different from the old')) {
       return 'لا يمكن استخدام كلمة مرور قديمة';
     }
     if (m.contains('weak_password') || m.contains('weak password') || m.contains('password should be')) return 'كلمة المرور ضعيفة، اختر واحدة أقوى';
-    if (m.contains('rate limit') || m.contains('too many')) return 'محاولات كثيرة، يرجى الانتظار قليلًا ثم إعادة المحاولة';
+    if (m.contains('rate limit') || m.contains('too many')) return 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى';
     return message;
   }
 
@@ -4473,8 +4342,6 @@ class AccountStore {
   /// لحظة التفعيل — أي بيعة/حركة أقدم منها مش بتتحسب على السيرفر.
   String stockEpoch = '';
   bool inviteBlocked = false;
-  /// الوصول الحالي بالتجربة المجانية (٥ أيام من إنشاء الحساب)
-  bool inviteTrial = false;
   /// رسالة تظهر في شاشة الدخول لما الجلسة تتقفل من جهاز تاني
   String sessionRevokedNotice = '';
   String inviteReason = '';
@@ -4533,7 +4400,6 @@ class AccountStore {
     if (!signedIn) {
       inviteBlocked = false;
       inviteReason = '';
-      inviteTrial = false;
       inviteChecked = true;
       _inviteTimer?.cancel();
       return;
@@ -4551,7 +4417,6 @@ class AccountStore {
       if (srvAt != null) inviteServerAt = DateTime.tryParse(srvAt) ?? inviteServerAt;
       final until = prefs.getString(accountScopedKey('invite_valid_until'));
       if (until != null) inviteValidUntil = DateTime.tryParse(until) ?? inviteValidUntil;
-      inviteTrial = prefs.getBool(accountScopedKey('invite_trial')) ?? inviteTrial;
       // ترحيل الموديل القديم (عداد وقت الاستخدام): الانتهاء = التفعيل + ٣٠ يوم، ومش أبعد من كده
       if (inviteExpiresAt == null && inviteBase != null) {
         inviteExpiresAt = inviteBase!.add(const Duration(days: inviteWindowDays));
@@ -4603,7 +4468,6 @@ class AccountStore {
       if (until == null) { await prefs.remove(accountScopedKey('invite_valid_until')); }
       else { await prefs.setString(accountScopedKey('invite_valid_until'), until.toIso8601String()); }
       await prefs.setBool(accountScopedKey('invite_blocked'), inviteBlocked);
-      await prefs.setBool(accountScopedKey('invite_trial'), inviteTrial);
       await prefs.setString(accountScopedKey('invite_reason'), inviteReason);
     } catch (e) {
       logIt('MartIQ invite persist: $e');
@@ -4668,18 +4532,8 @@ class AccountStore {
     final live = cloudReady ? (Supabase.instance.client.auth.currentUser?.email ?? '') : '';
     final email = live.isNotEmpty ? live.trim() : (account?.username ?? '');
     if (email.isEmpty) return;
-    final uid = cloudReady ? (Supabase.instance.client.auth.currentUser?.id ?? '') : '';
-    final prefs = await SharedPreferences.getInstance();
-    if (uid.isNotEmpty) {
-      final stored = prefs.getString('account_uid') ?? '';
-      // حساب تاني على نفس الجهاز: بيانات الحساب القديم تتمسح قبل أي قراءة
-      if (stored.isNotEmpty && stored != uid) {
-        logIt('MartIQ session: different account on this device, wiping local data');
-        await wipeLocalAccountData();
-      }
-      await prefs.setString('account_uid', uid);
-    }
     _sessionEmail = email;
+    final prefs = await SharedPreferences.getInstance();
     await prefs.setString('session_email', email);
   }
 
@@ -4914,7 +4768,7 @@ class AccountStore {
       final m = (d is Map) ? '${d['message'] ?? ''}'.trim() : '';
       // 429: نبعد الزرار شوية. مدة الانتظار اللي السيرفر بيبعتها في هيدر مش بتوصل من SDK،
       // فبنستخدم دقيقة، والرسالة نفسها بتقول للمستخدم يستنى.
-      if (e.status == 429) return AuthSendRefused(m.isEmpty ? 'محاولات كثيرة، يرجى الانتظار قليلًا ثم إعادة المحاولة' : m, 60);
+      if (e.status == 429) return AuthSendRefused(m.isEmpty ? 'محاولات كثيرة، انتظر قليل ثم حاول مرة أخرى' : m, 60);
       if (e.status == 503) return AuthSendRefused(m.isEmpty ? 'الخادم مشغول الآن، أعد المحاولة بعد دقيقة' : m);
       if (e.status == 400 || e.status == 405) {
         // مشكلة في التطبيق نفسه: مفيش شاشة كود، بنعرض السبب وبس
@@ -5013,7 +4867,6 @@ class AccountStore {
       if (!d.blocked && d.expiresAt != null) inviteBase = d.expiresAt!.subtract(const Duration(days: inviteWindowDays));
       inviteBlocked = d.blocked;
       inviteReason = d.reason;
-      inviteTrial = d.trial;
       if (d.code.isNotEmpty) inviteCode = d.code;
       inviteChecked = true;
       await _touchInviteTrusted();
@@ -5165,17 +5018,6 @@ class AccountStore {
     logIt('MartIQ session: server says the session is gone');
     // خروج صامت: من غير أي رسالة
     sessionRevokedNotice = '';
-    // الحساب نفسه اتحذف من السيرفر؟ ده حذف حساب مش خروج عادي: كل أثر محلي يتمسح.
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final uid = prefs.getString('account_uid') ?? '';
-      if (uid.isNotEmpty && !await accountExistsOnServer(uid)) {
-        logIt('MartIQ session: account is gone from the server, wiping local data');
-        await wipeLocalAccountData();
-      }
-    } catch (e) {
-      logIt('MartIQ session: account check failed: $e');
-    }
     try { await signOut(); } catch (_) {}
   }
 
@@ -5235,7 +5077,7 @@ class AccountStore {
         low.contains('xmlhttprequest error') ||
         low.contains('timed out') ||
         low.contains('timeout');
-    if (net) return 'تحقق من الاتصال وأعد المحاولة';
+    if (net) return 'تحقق من الاتصال وحاول مرة أخرى';
     var reason = '';
     var code = '';
     if (e is PostgrestException) {
@@ -5334,7 +5176,7 @@ class AccountStore {
       return {'ok': map['ok'] == true, 'reason': arabic, 'claim_token': map['claim_token']};
     } catch (e) {
       logIt('MartIQ redeem invite: $e');
-      return {'ok': false, 'reason': 'لا يمكن استخدام الكود الآن، يرجى إعادة المحاولة'};
+      return {'ok': false, 'reason': 'لا يمكن استخدام الكود الآن، حاول مرة أخرى'};
     }
   }
 
@@ -5458,8 +5300,6 @@ class AccountStore {
     if (cloudReady) {
       try { await Supabase.instance.client.auth.signOut(scope: SignOutScope.local).timeout(const Duration(seconds: 5)); } catch (_) {}
     }
-    // الخروج بيمسح الجلسة بس — البيانات المحلية تفضل عشان الرجوع يبقى ساهل.
-    // المسح الكامل بيحصل مع حذف الحساب أو لما السيرفر يقول إن الحساب نفسه مش موجود.
     // قفل الحساب بيفضل محفوظ، بس الذاكرة بتتنسى — الدخول الجاي بيتسأل عنه
     PinLock.instance.forgetInMemory();
     _adminLastRows = []; // ما يفضلش محفوظ في الذاكرة قائمة حساب قديم بعد الخروج
@@ -5474,7 +5314,6 @@ class AccountStore {
     inviteChecked = false;
     inviteBlocked = false;
     inviteReason = '';
-    inviteTrial = false;
     inviteCode = '';
     inviteValidUntil = null;
     inviteBase = null;
@@ -5533,7 +5372,7 @@ class AccountStore {
     if (!cloudReady) throw Exception('تحتاج اتصال بالإنترنت لحذف الحساب');
     final client = Supabase.instance.client;
     final email = (client.auth.currentUser?.email ?? _sessionEmail).trim();
-    if (email.isEmpty) throw Exception('لا يمكن التأكد من الحساب، يرجى إعادة المحاولة');
+    if (email.isEmpty) throw Exception('لا يمكن التأكد من الحساب، حاول مرة أخرى');
     if (password.isEmpty) throw const WrongPasswordException();
     try {
       await client.auth.signInWithPassword(email: email, password: password);
@@ -5545,9 +5384,9 @@ class AccountStore {
       await client.rpc('delete_my_account');
     } catch (e) {
       logIt('MartIQ delete account: $e');
-      throw Exception('لا يمكن حذف الحساب الآن، يرجى إعادة المحاولة');
+      throw Exception('لا يمكن حذف الحساب الآن، حاول مرة أخرى');
     }
-    await wipeLocalAccountData();
+    await ShopDb.instance.destroyLocal();
     await signOut();
   }
 
@@ -5571,81 +5410,6 @@ class AccountStore {
   Future<void> _rememberShopName(String name) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(accountScopedKey('shop_name'), name);
-  }
-}
-
-/// مسح كل أثر محلي للحساب: قاعدة البيانات، التفضيلات، التخزين المشفر، رمز القفل.
-/// بيتنادى مع أي خروج أو حذف حساب، وكمان عند فتح التطبيق من غير جلسة (لو الخروج مات في نصه).
-Future<void> wipeLocalAccountData() async {
-  try { await ShopDb.instance.destroyLocal(); } catch (e) { logIt('MartIQ wipe db: $e'); }
-  try {
-    await const FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true)).deleteAll();
-  } catch (e) { logIt('MartIQ wipe secure: $e'); }
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
-    // علامة الترحيل تثبت: ملف بيانات قديم ما يترحّلش لحساب جديد
-    await prefs.setBool('db_migrated_v1', true);
-  } catch (e) { logIt('MartIQ wipe prefs: $e'); }
-  try { PinLock.instance.forgetInMemory(); } catch (_) {}
-  try { await ShopDb.instance.sweepAccountFiles(); } catch (e) { logIt('MartIQ wipe sweep: $e'); }
-  // ملفات المستخدم اللي بتطلع في مجلد المستندات (نسخ احتياطية وتصديرات)
-  try {
-    final dir = await getApplicationDocumentsDirectory();
-    for (final f in dir.listSync()) {
-      final name = p.basename(f.path);
-      if (!name.startsWith('MartIQ_')) continue;
-      if (!(name.endsWith('.json') || name.endsWith('.csv'))) continue;
-      try { await f.delete(); } catch (e) { logIt('MartIQ wipe file: $e'); }
-    }
-  } catch (e) {
-    logIt('MartIQ wipe files: $e');
-  }
-}
-
-/// هل الحساب لسه موجود على السيرفر؟ بيتسأل لما الجلسة تتقفل من غير خروج من المستخدم.
-/// لو مش عارفين نجاوب (نت مقطوع أو خطأ)، بنرجع true عشان ما نمسحش بيانات بالغلط.
-Future<bool> accountExistsOnServer(String uid) async {
-  HttpClient? client;
-  try {
-    client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    final req = await client.postUrl(Uri.parse('$supabaseUrl/rest/v1/rpc/martiq_account_exists'));
-    req.headers.set('apikey', supabaseAnonKey);
-    req.headers.set('Authorization', 'Bearer $supabaseAnonKey');
-    req.headers.set('Content-Type', 'application/json');
-    req.add(utf8.encode(jsonEncode({'p_user': uid})));
-    final res = await req.close().timeout(const Duration(seconds: 12));
-    final body = await utf8.decoder.bind(res).join();
-    if (res.statusCode != 200) return true;
-    return jsonDecode(body) == true;
-  } catch (e) {
-    logIt('MartIQ account exists check: $e');
-    return true;
-  } finally {
-    client?.close(force: true);
-  }
-}
-
-/// هل الإيميل ده مسجل بحساب على السيرفر؟ (الإيميل = حساب واحد، مفيش حسابين بنفس الإيميل)
-/// لو مش عارفين نجاوب، بنرجع false عشان ما نمنعش تسجيل بسبب مشكلة نت — السيرفر نفسه بيرفض التكرار.
-Future<bool> emailTakenOnServer(String email) async {
-  HttpClient? client;
-  try {
-    client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    final req = await client.postUrl(Uri.parse('$supabaseUrl/rest/v1/rpc/martiq_email_taken'));
-    req.headers.set('apikey', supabaseAnonKey);
-    req.headers.set('Authorization', 'Bearer $supabaseAnonKey');
-    req.headers.set('Content-Type', 'application/json');
-    req.add(utf8.encode(jsonEncode({'p_email': email.trim()})));
-    final res = await req.close().timeout(const Duration(seconds: 12));
-    final body = await utf8.decoder.bind(res).join();
-    if (res.statusCode != 200) return false;
-    return jsonDecode(body) == true;
-  } catch (e) {
-    logIt('MartIQ email taken check: $e');
-    return false;
-  } finally {
-    client?.close(force: true);
   }
 }
 
@@ -5702,9 +5466,13 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text('تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text('تم إلغاء تفعيل حسابك\nاضغط على الزر أدناه للحصول على كود جديد', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
+          const SizedBox(height: 4),
+          Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
+        ],
         const SizedBox(height: 18),
         TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود التفعيل')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
@@ -5753,10 +5521,7 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
       _pinSync?.cancel();
       // كل دقيقة: جهاز كان أوفلاين وقت التغيير بيقفل ويطلب الرمز الجديد أول ما يرجع أونلاين.
       _pinSync = Timer.periodic(const Duration(seconds: 60), (_) {
-        if (!mounted || !AccountStore.instance.signedIn) return;
-        // لو السيرفر رد وقال مفيش رمز، خلاص مفيش داعي نسأل تاني. غير كده بنسأل
-        // حتى لو محليًا مفيش رمز — دي الحالة اللي بتيجي بعد مسح بيانات التطبيق.
-        if (PinLock.instance.serverAnswered && !PinLock.instance.hasPin) return;
+        if (!mounted || !AccountStore.instance.signedIn || !PinLock.instance.hasPin) return;
         PinLock.instance.refreshFromServer().then((changed) {
           if (changed && mounted) AccountStore.instance.bumpRevision();
         });
@@ -5830,9 +5595,10 @@ class _AccountGateState extends State<AccountGate> with WidgetsBindingObserver {
     // بس على دخول جديد، مش على تبديل قاعدة البيانات في نص الجلسة.
     if (fromLogin) {
       await PinLock.instance.loadLocal();
-      // لازم نستنى رد السيرفر قبل عرض البيانات: لو الحساب عليه رمز، الشاشة تقفله بالرمز القديم.
-      await PinLock.instance.refreshFromServer();
       if (PinLock.instance.hasPin) PinLock.instance.lockNow();
+      PinLock.instance.refreshFromServer().then((changed) {
+        if (changed) AccountStore.instance.bumpRevision();
+      });
     }
     AccountStore.instance.bumpRevision();
     if (mounted) setState(() => checking = false);
@@ -5897,7 +5663,7 @@ class AccountFormPage extends StatefulWidget {
 }
 
 class _AccountFormPageState extends State<AccountFormPage> {
-  final email = TextEditingController(), shop = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController(), code = TextEditingController();
+  final email = TextEditingController(), shop = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController(), code = TextEditingController(), invite = TextEditingController();
   bool busy = false, hide = true, otpStage = false;
   int resendLeft = 0;
   bool recoveryMode = false;
@@ -5921,7 +5687,42 @@ class _AccountFormPageState extends State<AccountFormPage> {
     if (AccountStore.instance.sessionNotice.isNotEmpty) info = AccountStore.instance.sessionNotice;
   }
 
-  @override void dispose() { _resendTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); super.dispose(); }
+  @override void dispose() { _resendTimer?.cancel(); _inviteTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); invite.dispose(); super.dispose(); }
+
+  // كود التفعيل: بنتأكد منه وهو بيكتب، من غير ما نستنى الضغط على «إنشاء الحساب»
+  Timer? _inviteTimer;
+  String? inviteMsg;
+  bool inviteOk = false, inviteChecking = false, inviteChecked = false;
+  void _onInviteChanged(String v) {
+    _inviteTimer?.cancel();
+    final text = v.trim();
+    setState(() { inviteMsg = null; inviteOk = false; inviteChecking = false; });
+    if (text.isEmpty) return;
+    _inviteTimer = Timer(const Duration(milliseconds: 700), () async {
+      if (!mounted) return;
+      setState(() => inviteChecking = true);
+      final r = await AccountStore.instance.validateInvite(text);
+      if (!mounted) return;
+      setState(() {
+        inviteChecking = false;
+        inviteOk = r['valid'] == true;
+        inviteMsg = inviteOk ? 'الكود صالح' : ('${r['message_ar'] ?? ''}'.trim().isEmpty ? 'هذا الكود غير صالح' : inviteWordFix('${r['message_ar']}'));
+      });
+    });
+  }
+
+  /// طلب كود تفعيل على واتساب برسالة جاهزة.
+  Future<void> _requestCode() async {
+    const number = '201116559534';
+    final text = Uri.encodeComponent('أريد كود تفعيل MartIQ');
+    try {
+      if (await launchUrl(Uri.parse('https://wa.me/$number?text=$text'), mode: LaunchMode.externalApplication)) return;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لا يمكن فتح واتساب. تأكد من تثبيته على الهاتف')));
+    } catch (e) {
+      logIt('MartIQ request invite code: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لا يمكن فتح واتساب. تأكد من تثبيته على الهاتف')));
+    }
+  }
 
   Future<void> _submit() async {
     if (busy) return;
@@ -5929,7 +5730,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     try {
       if (!isValidEmail(email.text)) throw Exception('اكتب بريد صحيح مثل name@example.com');
       if (isSetup) {
-        if (shop.text.trim().isEmpty) throw Exception('اكتب اسم المتجر');
+        if (shop.text.trim().isEmpty) throw Exception('اكتب اسم المحل');
         final pw = pass.text;
         if (passwordHasControlChars(pw)) throw Exception('كلمة المرور تحتوي على حرف غير مسموح');
         if (passwordHasControlChars(confirm.text)) throw Exception('كلمة المرور تحتوي على حرف غير مسموح');
@@ -5937,11 +5738,15 @@ class _AccountFormPageState extends State<AccountFormPage> {
         if (policy != null) throw Exception(policy);
         if (commonPasswords.contains(pw.toLowerCase())) throw Exception('كلمة المرور هذه شائعة للغاية، اختر واحدة أخرى');
         if (pw != confirm.text) throw Exception('تأكيد كلمة المرور غير مطابق');
-        // الإيميل = حساب واحد: مفيش حساب جديد على إيميل مسجل
-        if (await emailTakenOnServer(email.text)) {
-          throw Exception('يوجد حساب مرتبط بهذا البريد الإلكتروني، حاول تسجيل الدخول أو استعادة كلمة المرور');
+        final inviteCode = invite.text.trim();
+        if (inviteCode.isEmpty) throw Exception('اكتب كود التفعيل');
+        final check = await AccountStore.instance.validateInvite(inviteCode);
+        if (check['valid'] != true) {
+          final m = '${check['message_ar'] ?? ''}'.trim();
+          throw Exception(m.isEmpty ? 'هذا الكود غير صالح' : m);
         }
-        await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw);
+        inviteChecked = true;
+        await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw, inviteCode: inviteCode);
         if (AccountStore.instance.pendingEmail) {
           final serverMsg = AccountStore.instance.pendingSignupMessage;
           setState(() { otpStage = true; info = serverMsg.isNotEmpty ? serverMsg : 'أرسلنا إليك كود من ٦ أرقام على ${email.text.trim()}'; });
@@ -5963,6 +5768,8 @@ class _AccountFormPageState extends State<AccountFormPage> {
       if (mounted) {
         setState(() {
           var m = friendlyError(e);
+          // كود التفعيل بيتخصم جوه التسجيل نفسه، فلو التسجيل فشل الكود لسه سليم
+          if (isSetup && inviteChecked) m = '$m\nلم يستخدم كود التفعيل، ويمكنك المحاولة مرة أخرى بالكود نفسه.';
           error = m;
           if (AccountStore.instance.pendingEmail) otpStage = true;
         });
@@ -5976,7 +5783,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     if (busy) return;
     setState(() { error = null; busy = true; });
     try {
-      if (code.text.trim().length < 6) throw Exception('الكود من ٦ أرقام');
+      if (code.text.trim().length < 6) throw Exception('الكود ٦ أرقام');
       if (recoveryMode) {
         await AccountStore.instance.verifyRecoveryCode(email.text.trim().isEmpty ? AccountStore.instance.pendingEmailAddress : email.text, code.text);
         if (!mounted) return;
@@ -6020,7 +5827,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
       } else {
         await AccountStore.instance.resendCode();
       }
-      if (mounted) setState(() => info = 'أرسلنا كودًا جديدًا. إن لم يصل، تحقق من مجلد الرسائل غير المرغوب فيها وانتظر قليلًا قبل إعادة المحاولة.');
+      if (mounted) setState(() => info = 'أرسلنا كود جديد. إن لم يصل، تحقق من مجلد الرسائل غير المرغوب فيها وانتظر قليل قبل إعادة المحاولة.');
       _startCooldown();
     } catch (e) {
       if (mounted) setState(() => error = e is AuthSendRefused ? e.message : friendlyError(e));
@@ -6116,12 +5923,34 @@ class _AccountFormPageState extends State<AccountFormPage> {
         TextButton(onPressed: (busy || resendLeft > 0) ? null : _resend, child: Text(resendLeft > 0 ? 'إعادة الإرسال بعد $resendLeft ثانية' : 'إعادة إرسال الكود', style: TextStyle(fontSize: 13))),
         TextButton(onPressed: busy ? null : () => setState(() { otpStage = false; recoveryMode = false; error = null; info = null; }), child: Text('رجوع', style: TextStyle(color: muted, fontSize: 13))),
       ]) : Column(children: [
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+        const SizedBox(height: 10),
         if (isSetup) ...[
-          TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المتجر الخاص بك', prefixIcon: Icon(Icons.storefront_outlined))),
+          TextField(
+            controller: invite,
+            textDirection: TextDirection.ltr,
+            textAlign: TextAlign.left,
+            scrollPadding: const EdgeInsets.only(bottom: 170), 
+            textCapitalization: TextCapitalization.characters,
+            onChanged: _onInviteChanged,
+            decoration: InputDecoration(
+              labelText: 'كود التفعيل',
+              prefixIcon: const Icon(Icons.confirmation_number_outlined),
+              suffixIcon: inviteChecking
+                  ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                  : (inviteOk ? const Icon(Icons.check_circle, color: Color(0xFF2E7D5B)) : null),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const RequestCodeBar(),
+          if (inviteMsg != null) Padding(
+            padding: const EdgeInsets.only(top: 6, right: 4),
+            child: Text(inviteMsg!, style: TextStyle(fontSize: 11.5, height: 1.5, fontWeight: FontWeight.w600, color: inviteOk ? const Color(0xFF2E7D5B) : const Color(0xFFB3261E))),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المحل', prefixIcon: Icon(Icons.storefront_outlined))),
           const SizedBox(height: 10),
         ],
-        TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني', prefixIcon: Icon(Icons.alternate_email))),
-        const SizedBox(height: 10),
         TextField(
           controller: pass,
           obscureText: hide,
@@ -6191,10 +6020,6 @@ class _RecoveryPageState extends State<RecoveryPage> {
     if (!isValidEmail(mail)) { setState(() => error = 'اكتب بريد صحيح مثل name@example.com'); return; }
     setState(() { busy = true; error = null; info = null; });
     try {
-      // الإيميل = حساب واحد: الاستعادة للحسابات المسجلة بس
-      if (!await emailTakenOnServer(mail)) {
-        throw Exception('لا يوجد حساب مرتبط بهذا البريد الإلكتروني، يمكنك إنشاء حساب جديد');
-      }
       await AccountStore.instance.resetPassword(mail);
       if (!mounted) return;
       setState(() { codeSent = true; info = 'تم إرسال كود استعادة كلمة المرور إلى بريدك الإلكتروني\nتحقق من مجلد البريد غير المرغوب فيه.'; });
@@ -6207,7 +6032,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
 
   Future<void> _verify() async {
     if (busy) return;
-    if (code.text.trim().length < 6) { setState(() => error = 'الكود من ٦ أرقام'); return; }
+    if (code.text.trim().length < 6) { setState(() => error = 'الكود ٦ أرقام'); return; }
     setState(() { busy = true; error = null; });
     try {
       await AccountStore.instance.verifyRecoveryCode(email.text.trim(), code.text.trim());
@@ -6232,7 +6057,7 @@ class _RecoveryPageState extends State<RecoveryPage> {
       Text('استعادة كلمة المرور', style: TextStyle(color: muted)),
       const SizedBox(height: 18),
       Card(elevation: 0, color: card, child: Padding(padding: const EdgeInsets.fromLTRB(18, 22, 18, 14), child: Column(children: [
-        TextField(controller: email, enabled: !busy && !codeSent, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني', prefixIcon: Icon(Icons.alternate_email))),
+        TextField(controller: email, enabled: !busy && !codeSent, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
         const SizedBox(height: 12),
         if (codeSent) ...[
           TextField(controller: code, scrollPadding: const EdgeInsets.only(bottom: 170), keyboardType: TextInputType.number, textAlign: TextAlign.center, maxLength: 6, enabled: !busy, style: TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.bold, color: navy), decoration: InputDecoration(labelText: 'الكود', counterText: '', hintText: '______')),
@@ -6332,44 +6157,11 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
 }
 
 class SyncService {
-  static DateTime? _runStartedAt;
   static bool running = false;
   /// بيتفعّل أثناء «حذف جميع بيانات الحساب» عشان المزامنة ما ترفعش البيانات تاني
   /// في نص الحذف ولا بعده. أي مزامنة أو سحب بيتجاهل نفسه وهو مفعّل.
   static bool paused = false;
   static String lastSyncLabel = '';
-  /// رسالة آخر مزامنة للعرض — بتوضح إيه اللي حصل فعلًا (رفع/نزل/مفيش تغييرات).
-  static String lastResultMessage = '';
-  static int _pushedRows = 0;
-  static int _pulledRows = 0;
-  /// تقدّم المزامنة الحقيقي (من ٠ لـ١) — محسوب من عدد الصفوف المعلّقة فعلًا.
-  static final ValueNotifier<double> progress = ValueNotifier<double>(1);
-  /// مزامنة شغالة دلوقتي؟ الكارت بيرسم الدايرة على أساسها.
-  static final ValueNotifier<bool> isRunning = ValueNotifier<bool>(false);
-  static int _progressTotal = 0;
-  static int _progressDone = 0;
-
-  /// عدد الصفوف المعلّقة (محتاجة رفع) في كل الجداول.
-  static Future<int> pendingCount() async {
-    var total = 0;
-    for (final table in ShopDb.syncTables) {
-      try {
-        final rows = await ShopDb.instance.db.rawQuery(
-          'SELECT COUNT(*) AS c FROM $table WHERE dirty = 1 AND sync_id NOT IN (SELECT sync_id FROM sync_rejects)');
-        total += (((rows.first['c'] as num?) ?? 0)).toInt();
-      } catch (_) {}
-    }
-    return total;
-  }
-
-  static void _bumpProgress() {
-    if (_progressTotal <= 0) {
-      progress.value = 1;
-      return;
-    }
-    final v = _progressDone / _progressTotal;
-    progress.value = v.clamp(0.0, 1.0);
-  }
   /// آخر سبب حقيقي للفشل — بنحفظه عشان يبان للمستخدم وينسخه ويبعته.
   static String lastErrorDetail = '';
 
@@ -6473,24 +6265,18 @@ class SyncService {
   /// رسالة الرفض اللي بتظهر للمستخدم: عربية فصحى قصيرة، من غير أي تفاصيل تقنية.
   /// النص التقني بيتحفظ في سجل التشخيص بس.
   static String _serverMessage(Object e, {String? table}) {
-    // نص السيرفر الحقيقي بيتحفظ مع الصف المحجوز — الرسالة العامة لوحدها
-    // مش بتقول سبب الرفض، والتشخيص بيبقى مستحيل من غيرها.
-    final raw = e is PostgrestException
-        ? ('${e.code ?? ''}'.trim().isEmpty ? '${e.message}' : '${e.code}: ${e.message}').trim()
-        : '$e'.trim();
+    final raw = e is PostgrestException ? '${e.message}'.trim() : '$e'.trim();
     if (raw.isNotEmpty) logIt('MartIQ sync server message (${table ?? '-'}): $raw');
-    final short = raw.length > 220 ? '${raw.substring(0, 220)}…' : raw;
-    final friendly = switch (table) {
-      'stock_moves' => 'تعذر رفع حركة المخزون',
-      'sales' => 'تعذر رفع عملية البيع',
-      'returns' => 'تعذر رفع المرتجع',
-      'expenses' => 'تعذر رفع المصروف',
-      'products' => 'تعذر رفع الصنف',
-      'customers' => 'تعذر رفع حساب العميل',
-      'suppliers' => 'تعذر رفع حساب المورد',
-      _ => 'تعذر رفع البيانات',
-    };
-    return short.isEmpty ? '$friendly، سنعيد المحاولة تلقائيًا' : '$friendly — $short';
+    switch (table) {
+      case 'stock_moves': return 'تعذر رفع حركة المخزون، سنعيد المحاولة تلقائيًا';
+      case 'sales': return 'تعذر رفع عملية البيع، سنعيد المحاولة تلقائيًا';
+      case 'returns': return 'تعذر رفع المرتجع، سنعيد المحاولة تلقائيًا';
+      case 'expenses': return 'تعذر رفع المصروف، سنعيد المحاولة تلقائيًا';
+      case 'products': return 'تعذر رفع الصنف، سنعيد المحاولة تلقائيًا';
+      case 'customers': return 'تعذر رفع حساب العميل، سنعيد المحاولة تلقائيًا';
+      case 'suppliers': return 'تعذر رفع حساب المورد، سنعيد المحاولة تلقائيًا';
+    }
+    return 'تعذر رفع البيانات، سنعيد المحاولة تلقائيًا';
   }
 
   static bool _isPermissionError(Object e) {
@@ -6721,11 +6507,10 @@ class SyncService {
 
   /// تكرار المفتاح الفريد (user_id, local_id) معناه إن العملية اتسجلت خلاص — مش خطأ.
   static bool _isDuplicateError(Object e) {
-    // 23505 أو نص «duplicate key» بس. «already exists» كانت بتخفي أخطاء حقيقية
-    // (زي قيد أو trigger بيرجع نفس النص) وتخلّي صفوف تتحسب متزامنة وهي مش مرفوعة.
     if (e is PostgrestException) {
-      if ('${e.code ?? ''}'.trim() == '23505') return true;
-      return '${e.message}'.toLowerCase().contains('duplicate key');
+      if ('${e.code ?? ''}' == '23505') return true;
+      final m = '${e.message}'.toLowerCase();
+      return m.contains('duplicate key') || m.contains('already exists');
     }
     final m = '$e'.toLowerCase();
     return m.contains('duplicate key') || m.contains('23505');
@@ -6750,7 +6535,7 @@ class SyncService {
         // التكرار الناتج مش مشكلة — تطبيق الصف عندنا idempotent.
         var q = client.from(table).select();
         if (!full) q = q.gte('updated_at', from);
-        data = await q.order('updated_at', ascending: true).range(offset, offset + 499).timeout(const Duration(seconds: 30));
+        data = await q.order('updated_at', ascending: true).range(offset, offset + 499);
       } catch (e) {
         logIt('MartIQ pull $table failed: $e');
         if (isAccessGateError(e)) { await AccountStore.instance.blockForInviteAccess(); }
@@ -6780,7 +6565,6 @@ class SyncService {
         } else if (table == 'notes') {
           await db.applyRemoteNote(row);
         }
-        _pulledRows++;
         } catch (e) {
           logIt('MartIQ apply $table failed: $e');
           AccountStore.instance.notePermissionError(e);
@@ -6813,32 +6597,9 @@ class SyncService {
   /// وقت آخر مزامنة نجحت — بيتستخدم لفاصل مزامنة الرجوع من الخلفية.
   static DateTime? lastSuccessAt;
 
-  /// الخطوة الحالية في المزامنة — بتظهر تحت النسبة، فأي وقفة تبان من الشاشة
-  /// من غير تخمين: «تصليح المفاتيح»، «انتظار الخادم — ٢٠٠ صف»، «سحب الجديد»...
-  static final ValueNotifier<String> step = ValueNotifier<String>('');
-  static DateTime _stepAt = DateTime.now();
-  static void setStep(String s) { step.value = s; _stepAt = DateTime.now(); }
-  static int get stepSeconds => DateTime.now().difference(_stepAt).inSeconds;
-
-  /// متوسط زمن الصف الواحد في اللفة الحالية بالثواني — قياس حقيقي من الجهاز
-  /// نفسه، عشان نعرف إذا البطء من التطبيق ولا من رد الخادم.
-  static double? get averageRowSeconds {
-    final s = _runStartedAt;
-    if (s == null || _progressDone <= 0) return null;
-    return DateTime.now().difference(s).inMilliseconds / 1000.0 / _progressDone;
-  }
-
   static Future<String?> syncNow() async {
-    if (paused) { lastResultMessage = 'المزامنة متوقفة مؤقتًا، يرجى المحاولة بعد قليل'; return null; }
-    if (running) {
-      // حماية من لفة عالقة: لو اللفة الحالية عدّت دقيقتين من غير ما تخلص، بنعتبرها ماتت ونبدأ من جديد.
-      final started = _runStartedAt;
-      final stale = started == null || DateTime.now().difference(started) > const Duration(minutes: 2);
-      if (!stale) { lastResultMessage = 'المزامنة قيد التنفيذ بالفعل'; return null; }
-      logIt('MartIQ sync: stale run detected, starting a fresh one');
-      running = false;
-      _runStartedAt = null;
-    }
+    if (paused) return null;
+    if (running) return null;
     if (!cloudReady) return 'بانتظار الاتصال بالإنترنت';
     final auth = Supabase.instance.client.auth;
     final user = auth.currentUser;
@@ -6854,45 +6615,17 @@ class SyncService {
       if (ShopDb.instance.ownerKey != sessionKey) return 'تحتاج إلى تسجيل الدخول مرة أخرى';
     }
     running = true;
-    _runStartedAt = DateTime.now();
-    isRunning.value = true;
     lastErrorDetail = '';
-    lastResultMessage = '';
-    _pushedRows = 0;
-    _pulledRows = 0;
     try {
       final db = ShopDb.instance;
-      // النسبة الأول قبل أي تصليح: الشريط بيتحرك على طول بدل ما يفضل على صفر
-      // طول ما التمريرة التحضيرية شغالة.
-      setStep('فحص الطابور');
-      final pendingNow = await pendingCount().timeout(const Duration(seconds: 20), onTimeout: () => 0);
-      if (pendingNow <= 0) {
-        _progressTotal = 0;
-        _progressDone = 0;
-        progress.value = 1;
-      } else {
-        if (_progressTotal < pendingNow) _progressTotal = pendingNow;
-        final doneSoFar = _progressTotal - pendingNow;
-        if (doneSoFar > _progressDone) _progressDone = doneSoFar;
-        _bumpProgress();
-      }
+      await db.ensureSyncIds();
       final prefs = await SharedPreferences.getInstance();
-      // تصليح المفاتيح مرة واحدة لكل حساب: الصفوف الجديدة بتاخد مفتاح وقت الإضافة،
-      // والاستعادة بتولّد لكل صف مفتاح، فمفيش داعي نمسح الجداول كل لفة.
-      // الناقص بيتعبّى كل لفة بس بفهرس على sync_id (رخيص جدًا)، والمكرر مرة واحدة بس.
-      setStep('تصليح المفاتيح');
-      try {
-        await db.ensureSyncIds().timeout(const Duration(seconds: 30));
-      } catch (e) {
-        logIt('MartIQ sync: key repair skipped: $e');
-      }
       final client = Supabase.instance.client;
 
       final failed = <String>[];
       var sessionGone = false;
       var accessGone = false;
       for (final table in ShopDb.syncTables) {
-        setStep('قراءة المحلي');
         final done = <String>[];
         var retried = false;
         var rows = <Map<String, Object?>>[];
@@ -6911,9 +6644,6 @@ class SyncService {
             logIt('MartIQ sync: returns pre-check failed: $e');
           }
         }
-        // ١) بناء طلبات الدفعة كلها الأول (نفس بناء الصف الواحد بالحرف)
-        final prepared = <Map<String, Object?>>[];
-        final payloads = <Map<String, dynamic>>[];
         for (final row in rows) {
           if (table == 'returns' && salesPending && '${row['kind']}' != 'purchase') {
             // مردود البيع مستني مبيعته ترفع: الصف يتخطى (يفضل معلّق) وما يوقفش مردودات الشراء بعده
@@ -7028,90 +6758,28 @@ class SyncService {
             done.add('${row['sync_id']}');
             continue;
           }
-          prepared.add(row);
-          payloads.add(payload);
-        }
-        // الدفعة كلها في طلب واحد. لو السيرفر رفضها، تقسيم ثنائي متكرر:
-        // النص السليم بيتسجل نجاح، والنص اللي فيه الصف المرفوض بيتقسم تاني
-        // لحد ما نوصل للصف نفسه — فالرفض بيعطّل صفه بس، مش الدفعة.
-        final leftover = <int>[];
-        Future<void> upsertChunk(List<Map<String, dynamic>> chunk) async {
-          if (table == 'products') {
-            await client.from(table).upsert(chunk, onConflict: 'user_id,code').timeout(const Duration(seconds: 60));
-          } else {
-            await client.from(table).upsert(chunk).timeout(const Duration(seconds: 60));
-          }
-        }
-        Future<void> pushRange(List<int> idxs) async {
-          if (idxs.isEmpty) return;
-          setStep('رفع ${idxs.length} صف من ${payloads.length}');
-          try {
-            await upsertChunk(<Map<String, dynamic>>[for (final i in idxs) payloads[i]]);
-            for (final i in idxs) {
-              done.add('${prepared[i]['sync_id']}');
-              _progressDone++;
-            }
-            _bumpProgress();
-          } catch (e) {
-            if (idxs.length == 1) {
-              leftover.add(idxs.first);
-              return;
-            }
-            // رفض من السيرفر (قيد/تكرار/قيمة/MQS01) → قسمة. أي خطأ مش من السيرفر
-            // (شبكة أو مهلة) يطلع فوق عشان ما نعملش آلاف الطلبات على اتصال واقع.
-            if (e is! PostgrestException) rethrow;
-            logIt('MartIQ sync: chunk $table (${idxs.length} rows) rejected, splitting: ${_serverCode(e)}');
-            final mid = idxs.length ~/ 2;
-            await pushRange(idxs.sublist(0, mid));
-            await pushRange(idxs.sublist(mid));
-          }
-        }
-        await pushRange(<int>[for (var i = 0; i < payloads.length; i++) i]);
-        // الصفوف اللي اتأكد إنها هي المرفوضة بس: بتعدي على مسار التصنيف القديم
-        for (var pi = 0; pi < payloads.length; pi++) {
-          if (!leftover.contains(pi)) continue;
-          final row = prepared[pi];
-          final payload = payloads[pi];
-          setStep('رفع ${pi + 1}/${payloads.length}');
           try {
             // الأصناف بتتصادم على (user_id, code): لو الجهاز عنده sync_id مختلف لنفس الكود
             // كانت بترجع 409 وتتعاد كل مزامنة من غير ما تخلص
             if (table == 'products') {
-              await withRetry(() => client.from(table).upsert(payload, onConflict: 'user_id,code').timeout(const Duration(seconds: 25)));
+              await withRetry(() => client.from(table).upsert(payload, onConflict: 'user_id,code'));
             } else {
-              await withRetry(() => client.from(table).upsert(payload).timeout(const Duration(seconds: 25)));
+              await withRetry(() => client.from(table).upsert(payload));
             }
           } catch (e) {
             // 409 / 23505: الصف موجود على السيرفر بنفس local_id، يعني العملية نجحت قبل كده
             if (_isDuplicateError(e) && table == 'products') {
               // الصف موجود على السيرفر بمعرف تاني لنفس الكود: ناخد معرف السيرفر محلي
               // عشان الصف مايتعادش كل مزامنة
-              var adopted = '';
               try {
                 final found = await client.from('products').select('id').eq('user_id', user.id).eq('code', '${row['code']}').maybeSingle();
-                adopted = '${found?['id'] ?? ''}'.trim();
-                if (adopted.isNotEmpty) {
-                  await db.db.update('products', {'sync_id': adopted}, where: 'code = ?', whereArgs: ['${row['code']}']);
+                final sid = '${found?['id'] ?? ''}'.trim();
+                if (sid.isNotEmpty) {
+                  await db.db.update('products', {'sync_id': sid}, where: 'code = ?', whereArgs: ['${row['code']}']);
                   logIt('MartIQ sync: adopted server product id');
                 }
               } catch (err) {
                 logIt('MartIQ sync: product id adopt failed: $err');
-              }
-              if (adopted.isEmpty) {
-                // مفيش صف على السيرفر بنفس الكود: التكرار على مفتاح الصف نفسه (id) —
-                // بيحصل لما يكون فيه صفين بنفس sync_id. بنولّد مفتاح جديد ونعيد مرة واحدة
-                // في نفس اللفة؛ لو فشل تاني وقتها بس بيتحجز في «السطور المرفوضة».
-                logIt('MartIQ sync: duplicate id on products, regenerating sync_id and retrying once');
-                final fresh = newUuid();
-                await db.db.update('products', {'sync_id': fresh, 'dirty': 1}, where: 'code = ?', whereArgs: ['${row['code']}']);
-                try {
-                  await client.from('products').upsert({...payload, 'id': fresh}, onConflict: 'user_id,code').timeout(const Duration(seconds: 25));
-                  done.add(fresh);
-                } catch (e2) {
-                  logIt('MartIQ sync: retry after new sync_id failed: $e2');
-                  await db.recordReject(table: table, row: {...row, 'sync_id': fresh}, serverCode: _serverCode(e2), message: _serverMessage(e2, table: table));
-                }
-                continue;
               }
             } else if (_isServerTimeout(e)) {
               // مهلة من الخادم على الصف نفسه (statement timeout): مش رفض ومش قطع نت —
@@ -7236,14 +6904,8 @@ class SyncService {
             }
           }
           done.add('${row['sync_id']}');
-          // النسبة بتتحدث مع كل صف في المسار الاحتياطي بدل ما تفضل على صفر
-          _progressDone++;
-          _bumpProgress();
         }
         await db.markSynced(table, done);
-        _pushedRows += done.length;
-        _progressDone += done.length;
-        _bumpProgress();
         } catch (e) {
           // جدول واحد بيفشل ميعطلش باقي المزامنة
           logIt('MartIQ push $table failed: $e');
@@ -7274,7 +6936,7 @@ class SyncService {
           logIt('MartIQ sync: pending full pull failed (try $tries): ${failed.join(', ')}');
           if (tries < 5) {
             await _stampSyncLabel();
-            return 'لم تكتمل المزامنة، يرجى المحاولة بعد قليل';
+            return 'لم تكتمل المزامنة، حاول بعد قليل';
           }
           logIt('MartIQ sync: giving up on the full pull, pushing anyway');
           await prefs.setBool(accountScopedKey('pending_full_pull'), false);
@@ -7312,7 +6974,6 @@ class SyncService {
           logIt('MartIQ pull: local db is empty, doing a full pull');
         }
       }
-      setStep('سحب الجديد من الخادم');
       await _pullAllTables(client, db, prefs, full: needFull, failed: failed);
       if (failed.isEmpty) {
         if (needFull) {
@@ -7351,29 +7012,19 @@ class SyncService {
       }
       if (accessGone) {
         logIt('MartIQ sync: access gate closed the run');
-        lastResultMessage = 'المزامنة متوقفة حتى يتم تفعيل الحساب';
         return null;
       }
       if (sessionGone) {
         logIt('MartIQ sync: session ended, asking for login');
-        lastResultMessage = 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى';
         return null;
       }
       if (failed.isNotEmpty) {
         logIt('MartIQ sync failed tables: ${failed.join(', ')}');
-        return 'لم تكتمل المزامنة، يرجى المحاولة بعد قليل';
+        return 'لم تكتمل المزامنة، حاول بعد قليل';
       }
       // تسجيل آخر ظهور للجهاز وتحديث كاش الأجهزة (best-effort، مش بيعطّل المزامنة)
       unawaited(syncDevicesRegistry());
       lastSuccessAt = DateTime.now();
-      lastResultMessage = _pushedRows > 0
-          ? 'تمت المزامنة، تم رفع $_pushedRows صف وتنزيل $_pulledRows صف'
-          : 'تمت المزامنة، لا توجد تغييرات محلية للرفع';
-      // كل لفة بترفع دفعة محدودة لكل جدول: لو الدفعة كانت مليانة يبقى فيه باقي،
-      // فبنكمّل لفة تانية بعد لحظتين بدل ما الطابور يستنى الدورة الجاية.
-      _progressTotal = 0;
-      _progressDone = 0;
-      progress.value = 1;
       return null;
     } catch (e) {
       logIt('MartIQ sync failed: $e');
@@ -7382,12 +7033,10 @@ class SyncService {
       return 'لم تتم المزامنة. ${friendlyError(e)}';
     } finally {
       running = false;
-      _runStartedAt = null;
-      isRunning.value = false;
-      setStep('');
       // الاشتراك اللحظي بيتفتح مهما كانت نتيجة المزامنة — جدول فاشل ما يمنعش اللحظي
       startRealtimeWatch();
       startPullTick();
+      AccountStore.instance.recheckInvite();
     }
   }
 }
@@ -7436,10 +7085,8 @@ String inviteWordFix(String text) => text.replaceAll('الدعوة', 'التفع
 
 /// أي سبب راجع من السيرفر في مسار التفعيل يتحول لعربي — ممنوع إنجليزي على الشاشة.
 /// سبب إيقاف التفعيل بكلام واضح على شاشة الإيقاف.
-String inviteBlockedMessage(String raw, {bool trial = false}) {
+String inviteBlockedMessage(String raw) {
   final r = raw.toLowerCase();
-  // التجربة المجانية خلصت: الوصول مقفول لحد ما ييجي كود تفعيل
-  if (trial) return 'انتهت تجربتك المجانية. اكتب كود التفعيل للمتابعة، وبياناتك على الجهاز كما هي ولن تتأثر.';
   // الوصول نفسه مقفول على السيرفر: الحساب محتاج كود ساري قبل أي شغل
   if (r.contains('access')) return 'حسابك يحتاج كود تفعيل ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
   // شاشة التفعيل الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
@@ -7671,7 +7318,7 @@ class _AdminPageState extends State<AdminPage> {
       logIt('MartIQ admin load: $e');
       if (await AccountStore.instance.handleExpiredSession(e)) return;
       if (mounted) setState(() {
-        if (rows.isEmpty) { cachedAt = null; error = 'تعذر تحميل الحسابات، يرجى إعادة المحاولة'; }
+        if (rows.isEmpty) { cachedAt = null; error = 'تعذر تحميل الحسابات، حاول مرة أخرى'; }
         loading = false;
       });
     }
@@ -8291,7 +7938,7 @@ class _AdminAccountPageState extends State<AdminAccountPage> {
       } else if (raw.contains('not allowed')) {
         _msg('غير مسموح لك بهذا الإجراء');
       } else {
-        _msg('تعذر تنفيذ الطلب، يرجى إعادة المحاولة');
+        _msg('تعذر تنفيذ الطلب، حاول مرة أخرى');
       }
     } finally {
       if (mounted) setState(() { busy = false; pending = ''; });
@@ -8463,7 +8110,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
       setState(() => _torchOn = _c.value.torchState == TorchState.on);
     } catch (e) {
       logIt('MartIQ torch: $e');
-      _msg('تعذر تشغيل الفلاش على هذه الكاميرا');
+      _msg('تعذر تشغيل الفلاش على الكاميرا دي');
     }
   }
 
@@ -8498,7 +8145,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage> {
               WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() {}); });
             }
             return Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(
-            'الكاميرا غير متاحة. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف ثم أعد المحاولة.',
+            'الكاميرا غير متاحة. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف ثم حاول مرة أخرى.',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.7))));
           },
@@ -8665,38 +8312,6 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
   /// وبعد آخر سطر بيطلع ملخص واحد + مزامنة واحدة.
   int _pendingRetries = 0;
   Timer? _retryTimer;
-  final Set<String> _open = <String>{};
-
-  /// تفاصيل الخطأ زي ما الخادم قالها بالحرف — تفتح بس لما المستخدم يطلبها،
-  /// عشان السبب يبقى معروف من غير ما الشاشة تبقى مليانة نص تقني.
-  Widget _techDetails(Map<String, Object?> r) {
-    final id = '${r['sync_id']}';
-    final code = '${r['server_code'] ?? ''}'.trim();
-    final raw = '${r['server_message'] ?? ''}'.trim();
-    if (code.isEmpty && raw.isEmpty) return const SizedBox.shrink();
-    final open = _open.contains(id);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      TextButton(
-        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 30), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-        onPressed: () => setState(() => open ? _open.remove(id) : _open.add(id)),
-        child: Text(open ? 'إخفاء تفاصيل الخطأ' : 'تفاصيل الخطأ', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: muted)),
-      ),
-      if (open)
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.only(top: 2),
-          padding: const EdgeInsets.all(9),
-          decoration: BoxDecoration(color: fieldBg, borderRadius: BorderRadius.circular(9), border: Border.all(color: line)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (code.isNotEmpty) Text('كود الخادم: $code', style: TextStyle(fontSize: 11, color: navy, fontWeight: FontWeight.w700)),
-            if (raw.isNotEmpty) Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: SelectableText(raw, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 10.5, height: 1.5, color: muted)),
-            ),
-          ]),
-        ),
-    ]);
-  }
 
   void _queueRetry(int n) {
     if (n <= 0) return;
@@ -8795,7 +8410,7 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
     if (msg.isNotEmpty) return _friendly(msg);
     switch ('${r['server_code'] ?? ''}') {
       case 'MQS01': return 'المخزون على الخادم غير كافٍ لهذه الحركة';
-      case 'LOCAL': return 'السطر ناقص بيانات ويحتاج إلى تسجيل جديد';
+      case 'LOCAL': return 'السطر ناقص بيانات ومحتاج يتسجل من جديد';
     }
     return 'الخادم رفض السطر';
   }
@@ -8874,17 +8489,6 @@ class _RejectedRowsPageState extends State<RejectedRowsPage> {
                   ]),
                   const SizedBox(height: 6),
                   Text(_reason(r), style: TextStyle(fontSize: 12.5, height: 1.5, color: navy, fontWeight: FontWeight.w600)),
-                  if (((r['attempts'] as int?) ?? 1) > 1)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        ((r['given_up'] as int?) ?? 0) == 1
-                            ? 'مرفوض نهائيًا بعد ٣ محاولات — راجعه أو احذفه من القائمة'
-                            : 'المحاولة ${r['attempts']} من ٣',
-                        style: TextStyle(fontSize: 11, color: danger, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  _techDetails(r),
                   const SizedBox(height: 8),
                   Row(children: [
                     TextButton.icon(
@@ -8943,7 +8547,7 @@ class _RejectedNoticeState extends State<RejectedNotice> {
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text('$count سطر مرفوض', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: navy)),
                 const SizedBox(height: 2),
-                Text('رفضها الخادم وتحتاج إلى مراجعة', style: TextStyle(fontSize: 11, color: muted)),
+                Text('الخادم رفضها ومحتاجة مراجعة', style: TextStyle(fontSize: 11, color: muted)),
               ])),
               Icon(Icons.chevron_left, size: 20, color: muted),
             ]),
@@ -9428,56 +9032,6 @@ const Color kConfirmFill = Color(0xFF2C4A64);
 // قاعدة الشرائح/التابات: غير المحدد بدون إطار، والمحدد لون واحد #2C4A64
 const Color kChipSelected = Color(0xFF2C4A64);
 
-/// دايرة تقدّم المزامنة: حلقة خارجية بالنسبة الحقيقية، وحلقة صغيرة بتلف جواها، والنسبة في النص.
-/// دايرة المزامنة: هي الحالة وهي الزرار.
-/// شغالة: قوس تقدّم + النسبة في النص. خلصت: علامة صح بس من غير أي نص.
-/// فيه خطأ: أيقونة تحذير بلون الخطر. الضغط عليها بيبدأ مزامنة جديدة.
-/// كل الألوان من الثيم (ink/line/surface) عشان تبان في الفاتح والداكن.
-class SyncStatusButton extends StatelessWidget {
-  const SyncStatusButton({super.key, this.size = 38, this.onTap});
-  final double size;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-    valueListenable: SyncService.isRunning,
-    builder: (_, running, __) => ValueListenableBuilder<double>(
-      valueListenable: SyncService.progress,
-      builder: (_, p, __) {
-        final err = !running && SyncService.lastErrorDetail.isNotEmpty;
-        final pv = (p * 100).clamp(0, 100).toDouble();
-        final pct = pv >= 10 ? pv.toStringAsFixed(0) : pv.toStringAsFixed(1);
-        final Widget body = SizedBox(
-          width: size,
-          height: size,
-          child: Stack(alignment: Alignment.center, children: [
-            // خلفية صلبة: بتضمن تباين النسبة في الوضعين
-            Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: softFill, border: Border.all(color: line)),
-            ),
-            if (running)
-              SizedBox(
-                width: size,
-                height: size,
-                child: CircularProgressIndicator(value: p <= 0 ? null : p, strokeWidth: 3, backgroundColor: line, color: brandFill),
-              ),
-            if (running)
-              Text('$pct%', style: TextStyle(fontSize: size * (pv >= 10 ? 0.28 : 0.22), fontWeight: FontWeight.w800, color: navy, height: 1))
-            else if (err)
-              Icon(Icons.priority_high_rounded, size: size * 0.5, color: danger)
-            else
-              Icon(Icons.check_rounded, size: size * 0.58, color: sage),
-          ]),
-        );
-        if (onTap == null) return body;
-        return GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: body);
-      },
-    ),
-  );
-}
-
 class HomePage extends StatefulWidget { final Future<void> Function()? onSignOut; const HomePage({super.key, this.onSignOut}); @override State<HomePage> createState() => _HomePageState(); }
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int tab = 0;
@@ -9642,39 +9196,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     _loadNotifications();
     // النت بيرجع في أي وقت: بنأعد المحاولة من غير ما نقفل التطبيق
     _netTimer = Timer.periodic(const Duration(seconds: 25), (_) => _retryCloud());
-    // زمن الخطوة الحالية في المزامنة بيتحدث كل ثانية عشان أي وقفة تبان
-    _syncTick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && SyncService.isRunning.value) setState(() {});
-    });
     // فحص التحديث في الخلفية بعد أول رسم: ما بيوقفش فتح التطبيق ولا بيستنى الشبكة
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdate());
-  }
-
-  Timer? _syncTick;
-  bool _tapSync = false;
-
-  /// نص الخطوة الحالية في المزامنة: «انتظار الخادم — ٢٠٠ صف · ١٢ ث»
-  String _syncStepText() {
-    final st = SyncService.step.value;
-    if (st.isEmpty) return 'جارٍ رفع التغييرات المحلية…';
-    final parts = <String>[st];
-    final sec = SyncService.stepSeconds;
-    if (sec >= 2) parts.add('$sec ث');
-    final avg = SyncService.averageRowSeconds;
-    if (avg != null && avg > 0) parts.add('متوسط ${avg.toStringAsFixed(1)} ث/صف');
-    return parts.join(' · ');
-  }
-
-  /// مزامنة من ضغطة المستخدم: مفيش أي إشعار نجاح — الحالة بتظهر في الدايرة.
-  /// الخطأ بس هو اللي بيفتح نافذة التفاصيل.
-  Future<void> _startSync({bool popFirst = false}) async {
-    if (popFirst && Navigator.of(context).canPop()) Navigator.pop(context);
-    _tapSync = true;
-    final err = await SyncService.syncNow();
-    _tapSync = false;
-    if (!mounted) return;
-    setState(() {});
-    if (err != null) _showSyncError();
   }
 
   AppReleaseInfo? _update;
@@ -9690,7 +9213,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
 
   @override void dispose() {
     _netTimer?.cancel();
-    _syncTick?.cancel();
     appThemeMode.removeListener(_onThemeMode);
     _swipeAnim.dispose();
     _drag.dispose();
@@ -9792,7 +9314,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       title: const Text('المزامنة تحتاج محاولة أخرى'),
       content: Text(friendly, style: const TextStyle(fontSize: 13.5, height: 1.7)),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
         FilledButton(onPressed: () async { Navigator.pop(ctx); await SyncService.syncNow(); if (mounted) setState(() {}); }, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('إعادة المحاولة')),
       ],
     ));
@@ -9903,7 +9425,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       content: const Text('هذا الملف غير محمي بكلمة مرور، وأي شخص يصل إليه يمكنه قراءة كل بيانات المحل. احفظه في مكان آمن، وامسحه بعد الانتهاء منه.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('أنشئ النسخة')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kConfirmFill, foregroundColor: Colors.white), child: const Text('اعمل النسخة')),
       ],
     ));
     if (ok != true) return;
@@ -9917,7 +9439,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
       await Share.shareXFiles([XFile(file.path)], text: 'نسخة احتياطية من بيانات MartIQ');
     } catch (e) {
       logIt('MartIQ backup: $e');
-      _msg('تعذر إنشاء النسخة الاحتياطية، يرجى إعادة المحاولة');
+      _msg('تعذر إنشاء النسخة الاحتياطية، حاول مرة أخرى');
     } finally {
       // بنمسح الملف المؤقت بعد ما شاشة المشاركة تقفل
       try { if (made != null && await made.exists()) await made.delete(); } catch (_) {}
@@ -10010,24 +9532,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     } catch (e) {
       logIt('MartIQ restore: $e');
       if (mounted) {
-        // نص الخطأ التقني بيتنسخ بالزرار عشان أي فشل يتشخّص من أول مرة
-        final detail = e.toString();
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-          backgroundColor: card,
-          title: const Text('لم تكتمل الاستعادة'),
-          content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: detail));
-                if (ctx.mounted) Navigator.pop(ctx);
-                _msg('تم نسخ التفاصيل');
-              },
-              child: const Text('نسخ التفاصيل'),
-            ),
-            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا')),
-          ],
-        ));
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, title: const Text('لم تكتمل الاستعادة'), content: Text(friendlyError(e), style: const TextStyle(fontSize: 13.5, height: 1.7)), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))]));
       }
     } finally {
       // المزامنة ترجع تشتغل في كل الحالات، حتى لو الاستعادة فشلت
@@ -10122,21 +9627,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           if (AccountStore.instance.adminVisible)
             _sideCard(Icons.admin_panel_settings_outlined, 'مدير الحسابات', () { Navigator.pop(context); _openAccounts(); }, subtitle: 'كل المحلات المسجلة'),
           _sideCard(Icons.error_outline_rounded, 'السطور المرفوضة', () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const RejectedRowsPage())); }, subtitle: 'سطور الخادم رفضها', tint: warnInk),
-          ValueListenableBuilder<bool>(
-            valueListenable: SyncService.isRunning,
-            builder: (_, syncing, __) {
-              final err = !syncing && SyncService.lastErrorDetail.isNotEmpty;
-              return _sideCard(
-                Icons.sync,
-                syncing ? 'جارٍ المزامنة' : 'مزامنة الآن',
-                () => _startSync(popFirst: true),
-                // نص الحالة للخطأ بس. النجاح مفيش له أي نص — الحالة كلها في الدايرة.
-                subtitle: err ? 'لم تكتمل المزامنة، اضغط للمحاولة مرة أخرى' : (syncing ? _syncStepText() : null),
-                tint: err ? danger : null,
-                trailing: SyncStatusButton(onTap: () => _startSync(popFirst: true)),
-              );
-            },
-          ),
+          _sideCard(Icons.sync, 'مزامنة الآن', () async { Navigator.pop(context); final err = await SyncService.syncNow(); if (!mounted) return; setState(() {}); ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text(err ?? 'تمت المزامنة'))); if (err != null) _showSyncError(); }, subtitle: SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}'),
           if (SyncService.lastErrorDetail.isNotEmpty)
             _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
@@ -10422,7 +9913,7 @@ class _ManagementPageState extends State<ManagementPage> {
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ delete: $e');
-      _msg('تعذر حذف هذا السطر، يرجى إعادة المحاولة');
+      _msg('تعذر حذف هذا السطر، حاول مرة أخرى');
     }
   }
 
@@ -10447,7 +9938,7 @@ class _ManagementPageState extends State<ManagementPage> {
         await ShopDb.instance.deleteExpense(id);
       }
       await _load();
-      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'تم حذف المصروف');
+      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'اتمسح المصروف');
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ delete row $table: $e');
@@ -10754,7 +10245,7 @@ class _ManagementPageState extends State<ManagementPage> {
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ markPaid: $e');
-      _msg('تعذر تسجيل السداد، يرجى إعادة المحاولة');
+      _msg('تعذر تسجيل السداد، حاول مرة أخرى');
     }
   }
 
@@ -10786,7 +10277,7 @@ class _ManagementPageState extends State<ManagementPage> {
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ clearTable: $e');
-      _msg('تعذر التصفير، يرجى إعادة المحاولة');
+      _msg('تعذر التصفير، حاول مرة أخرى');
     }
   }
 
@@ -10928,7 +10419,7 @@ class _ManagementPageState extends State<ManagementPage> {
     final total = rows.fold<double>(0, (v, r) => v + numOf(r['amount']));
     return _section(
       title: purchase ? 'مردودات المشتريات' : 'مردودات المبيعات',
-      subtitle: purchase ? 'إرجاع كمية من منتج إلى المورد' : 'عميل أرجع منتجًا',
+      subtitle: purchase ? 'ترجيع كمية من منتج للمورد' : 'عميل رجع منتج',
       icon: purchase ? Icons.assignment_return_outlined : Icons.assignment_return,
       color: const Color(0xFF547C91),
       total: '${money.format(total)}',
@@ -11144,7 +10635,7 @@ class _ManagementPageState extends State<ManagementPage> {
               content: Text('لم تكتمل المزامنة. بياناتك على الجهاز كما هي، وسنحاول مرة أخرى بشكل تلقائي. إن استمرت المشكلة، أرسل لنا التفاصيل بالزر أدناه.', style: TextStyle(fontSize: 13.5, height: 1.6)),
               actions: [
                 TextButton(onPressed: () async { await copyThenClear(SyncService.lastErrorDetail); if (ctx.mounted) Navigator.pop(ctx); if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('تم نسخ التفاصيل — أرسل لنا ما تم نسخه'))); }, child: const Text('انسخ التفاصيل')),
-                FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا')),
+                FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
               ],
             )),
           )),
@@ -11342,9 +10833,9 @@ const Map<String, List<String>> kReleaseNotes = {
   ],
   '3.3.7': [
     'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
-    'أصبحت العمليات الجماعية تُعرض في رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ولا توجد رسائل معلقة بعد تسجيل الخروج.',
-    'تظل شاشة كود التفعيل ظاهرة للحساب الموقوف، وإدخال كود صحيح يدخلك إلى التطبيق دون إعادة تسجيل الدخول.',
-    'توحيد اسم كود التفعيل في كل التطبيق.',
+    'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ومفيش رسائل معلقة بعد تسجيل الخروج.',
+    'شاشة كود التفعيل تفضل ظاهرة للحساب المتوقف، وإدخال كود صحيح يدخّلك التطبيق من غير إعادة تسجيل الدخول.',
+    'تغيير «كود الدعوة» إلى «كود التفعيل» في كل التطبيق.',
   ],
   '3.3.6': [
     'إصلاح مزامنة حركات الجرد: لم يعد يُرسل كود الجهاز لجدول حركات المخزون.',
@@ -11369,7 +10860,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'إصلاح خصم المخزون مرتين عند استرجاع عملية، وإصلاح تعارض الكميات بين الأجهزة.',
     'إصلاح توقف المخزون عن الظهور بعد خمس جلسات، ورجوع السطور المحذوفة.',
     'بطاقة الجهاز أصبحت واحدة لكل جهاز، و«الجهاز الحالي» يظهر مرة واحدة.',
-    'تفتح الآلة الحاسبة بمظهر التطبيق نفسه من أول استخدام، والأرقام بترتيبها الصحيح من اليمين إلى اليسار.',
+    'الآلة الحاسبة تفتح بمظهر التطبيق نفسه من أول مرة، والأرقام بترتيبها الصحيح من اليمين إلى اليسار.',
     '«آخر نشاط» في شاشة مدير الحسابات أصبح يتحدث مع كل فتح للتطبيق.',
     'تحسين نصوص شاشة عمليات المزامنة، وعلامة ✓ في خانة كود الجهاز.',
   ],
@@ -11377,7 +10868,7 @@ const Map<String, List<String>> kReleaseNotes = {
     'رقم الأوردر الجديد يبدأ بكود الجهاز، مثل AB-10001، ويمكنك تغيير الكود من إعدادات الحساب.',
     'مزامنة تلقائية في الخلفية أربع مرات في اليوم: ١٢ ص، ٦ ص، ١٢ م، ٦ م.',
     'شاشة «عمليات لم تتزامن» تعرض أي عملية رُفضت مع إعادة المحاولة.',
-    'شاشة «الأجهزة النشطة» تعرض أجهزتك وآخر ظهور لكل جهاز.',
+    'شاشة «الأجهزة النشطة» بتعرض أجهزتك وآخر ظهور لكل جهاز.',
     'صلاحية الكود أصبحت تُتحقق على الخادم أيضًا، وليس على الجهاز فقط.',
     'لقطة التطبيقات الحديثة مقفولة، والتطبيق يفتح على شاشة القفل.',
   ],
@@ -11893,7 +11384,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         // حالة الاتصال فوق القايمة كلها: سطر حالة، مش عنصر جوه الإشعارات
         if (offline) Padding(padding: const EdgeInsets.only(bottom: 12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), decoration: BoxDecoration(color: softFill, borderRadius: BorderRadius.circular(10)), child: Row(children: [
           Icon(Icons.cloud_off_rounded, size: 16, color: muted), const SizedBox(width: 6),
-          Expanded(child: Text('بدون اتصال: تُعرض آخر الإشعارات المحفوظة على الجهاز، وستُحدَّث بمجرد عودة الاتصال.', style: TextStyle(fontSize: 12, color: navy, height: 1.5))),
+          Expanded(child: Text('بدون اتصال: بتشوف آخر إشعارات محفوظة على الجهاز، وهتتحدث أول ما يرجع النت.', style: TextStyle(fontSize: 12, color: navy, height: 1.5))),
         ]))),
         if (admin) Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: Padding(padding: EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [Icon(Icons.campaign_outlined, size: 18, color: sage), SizedBox(width: 8), Text('إرسال إشعار لكل المستخدمين', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5))]),
@@ -12011,7 +11502,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. يرجى إعادة المحاولة.';
+          error = 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. حاول مرة أخرى.';
         });
       }
       return;
@@ -12030,10 +11521,10 @@ class _WipeDataPageState extends State<WipeDataPage> {
         setState(() {
           busy = false;
           error = missing
-            ? 'تم مسح بيانات الجهاز، لكن الحذف من السحابة غير مفعّل على الحساب بعد. اضغط «مزامنة الآن» بعد تنفيذ خطوة قاعدة البيانات.'
+            ? 'بيانات الجهاز اتمسحت، لكن الحذف من السحابة غير مفعل على الحساب بعد. اضغط «مزامنة الآن» بعد تنفيذ خطوة قاعدة البيانات.'
             : (msg == 'Exception: offline'
-                ? 'تم مسح بيانات الجهاز. يلزم اتصال بالإنترنت لحذف نسخة السحابة — اضغط «مزامنة الآن» بعد عودة الاتصال.'
-                : 'تم مسح بيانات الجهاز، وتعذر حذف نسخة السحابة. اضغط «مزامنة الآن» لإعادة المحاولة.');
+                ? 'بيانات الجهاز اتمسحت. محتاج اتصال بالإنترنت لحذف نسخة السحابة — اضغط «مزامنة الآن» بعد ما النت يرجع.'
+                : 'بيانات الجهاز اتمسحت، وتعذر حذف السحابة. اضغط «مزامنة الآن» لإعادة المحاولة.');
         });
       }
       return;
@@ -12080,10 +11571,10 @@ class _WipeDataPageState extends State<WipeDataPage> {
             Text('تم حذف المنتجات والمبيعات والمردودات والمصروفات وحسابات العملاء والموردين من الجهاز ومن السحابة. حسابك نفسه ما زال موجود.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
             if (cloudNote != null) ...[
               const SizedBox(height: 10),
-              Text('ملاحظة: توجد بيانات لم تُحذف بعد على الخادم من جهازك (${cloudNote!.length == 1 ? 'جدول واحد' : '${cloudNote!.length} جداول'}). اضغط «مزامنة الآن» من القائمة، وإن استمرت بعد ذلك فأعد محاولة الحذف.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: danger)),
+              Text('ملاحظة: توجد بيانات لم تُحذف بعد على الخادم من جهازك (${cloudNote!.length == 1 ? 'جدول واحد' : '${cloudNote!.length} جداول'}). اضغط «مزامنة الآن» من القائمة، وإن بقيت بعدها فأعد محاولة الحذف.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.6, color: danger)),
             ],
             const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.pop(context), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)), child: const Text('حسنًا')),
+            FilledButton(onPressed: () => Navigator.pop(context), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand, minimumSize: const Size(0, 46)), child: const Text('تمام')),
           ]))),
         ] else if (busy) ...[
           Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.fromLTRB(18, 24, 18, 20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -12111,7 +11602,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
             _bullet('حسابات العملاء والموردين'),
             _bullet('تقارير المحل'),
             const SizedBox(height: 6),
-            Text('يبقى الحساب نفسه كما هو، ويمكنك البدء من جديد. يتم الحذف من الجهاز ومن السحابة.', style: TextStyle(fontSize: 12.5, height: 1.7, color: muted)),
+            Text('الحساب نفسه يبقى كما هو، ويمكنك البدء من جديد. يتم الحذف من الجهاز ومن السحابة.', style: TextStyle(fontSize: 12.5, height: 1.7, color: muted)),
           ]))),
           const SizedBox(height: 12),
           Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: line)), child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -12196,7 +11687,7 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
     try {
       final client = Supabase.instance.client;
       final uid = client.auth.currentUser?.id;
-      if (uid == null) throw Exception('يجب تسجيل الدخول أولًا');
+      if (uid == null) throw Exception('لازم تسجل الدخول الأول');
       final list = await client.storage.from('martiq-archive').list(path: uid);
       final found = <String>[];
       for (final f in list) {
@@ -12218,7 +11709,7 @@ class _ArchiveImportPageState extends State<ArchiveImportPage> {
     try {
       final client = Supabase.instance.client;
       final uid = client.auth.currentUser?.id;
-      if (uid == null) throw Exception('يجب تسجيل الدخول أولًا');
+      if (uid == null) throw Exception('لازم تسجل الدخول الأول');
       var i = 0;
       for (final period in months) {
         // الترتيب الأقدم للأحدث (months متّرتبة تصاعديًا)
@@ -12356,7 +11847,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       if (mounted) setState(() { products = c['products'] ?? 0; moves = c['moves'] ?? 0; loading = false; });
     } catch (e) {
       logIt('MartIQ cleanup counts: $e');
-      if (mounted) setState(() { loading = false; error = 'تعذر قراءة الأرقام، يرجى إعادة المحاولة.'; });
+      if (mounted) setState(() { loading = false; error = 'تعذر قراءة الأرقام، حاول مرة أخرى.'; });
     }
   }
 
@@ -12633,7 +12124,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     if (ok != true) return;
     setState(() => busySessions = true);
     try {
-      if (!cloudReady) throw Exception('يحتاج إلى اتصال بالإنترنت');
+      if (!cloudReady) throw Exception('محتاج إنترنت');
       await Supabase.instance.client.auth.signOut(scope: keepThis ? SignOutScope.others : SignOutScope.global).timeout(const Duration(seconds: 20));
       if (!keepThis) {
         await widget.onSignOut();
@@ -12643,7 +12134,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       }
     } catch (e) {
       logIt('MartIQ sessions: $e');
-      if (mounted) _msg('لا يمكن تنفيذ الطلب الآن، تحقق من الاتصال وأعد المحاولة', 'password');
+      if (mounted) _msg('لا يمكن تنفيذ الطلب الآن، تحقق من الاتصال وحاول مرة أخرى', 'password');
     } finally {
       if (mounted) setState(() => busySessions = false);
     }
@@ -12737,7 +12228,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     final policy = passwordPolicyError(a);
     if (policy != null) { _msg(policy, 'password'); return; }
     if (a != b) { _msg('كلمتا المرور غير متطابقتين', 'password'); return; }
-    if (a == cur) { _msg('يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية', 'password'); return; }
+    if (a == cur) { _msg('كلمة المرور الجديدة لازم تكون مختلفة عن الحالية', 'password'); return; }
     if (!cloudReady) { _msg('تحتاج اتصال بالإنترنت لتغيير كلمة المرور', 'password'); return; }
     setState(() { busyPass = true; note = null; });
     try {
@@ -12751,17 +12242,17 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         if (code == 'current_password_required') {
           _msg('كلمة المرور الحالية مطلوبة', 'password');
         } else if (code == 'current_password_invalid') {
-          _msg('كلمة المرور الحالية غير صحيحة', 'password');
+          _msg('كلمة المرور الحالية غلط', 'password');
         } else if (code == 'same_password') {
-          _msg('يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية', 'password');
+          _msg('كلمة المرور الجديدة لازم تكون مختلفة عن الحالية', 'password');
         } else if (code == 'weak_password' || msg.contains('weak') || msg.contains('password should')) {
-          _msg('كلمة المرور الجديدة ضعيفة، اختر واحدة أقوى', 'password');
+          _msg('كلمة المرور الجديدة ضعيفة، اختار واحدة أقوى', 'password');
         } else if (code == 'no_session' || status == '401') {
           _msg('تحتاج إلى تسجيل الدخول مرة أخرى', 'password');
         } else if (msg.contains('same password')) {
-          _msg('يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية', 'password');
+          _msg('كلمة المرور الجديدة لازم تكون مختلفة عن الحالية', 'password');
         } else {
-          _msg('لا يمكن تغيير كلمة المرور الآن، يرجى إعادة المحاولة', 'password');
+          _msg('لا يمكن تغيير كلمة المرور الآن، حاول مرة أخرى', 'password');
         }
         return;
       }
@@ -12773,7 +12264,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     } catch (e) {
       // مفيش أي بيانات من كلمة المرور في اللوج، ولا حتى نص الخطأ
       logIt('MartIQ password change failed');
-      _msg('لا يمكن تغيير كلمة المرور الآن، تحقق من الاتصال وأعد المحاولة', 'password');
+      _msg('لا يمكن تغيير كلمة المرور الآن، تحقق من الاتصال وحاول مرة أخرى', 'password');
     } finally { if (mounted) setState(() => busyPass = false); }
   }
 
@@ -12796,7 +12287,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     if (exp != null && !DateTime.now().isBefore(exp.toLocal())) {
       return 'انتهى الكود يوم ${DateFormat('yyyy/MM/dd').format(exp.toLocal())}';
     }
-    if (st.inviteBlocked) return 'الحساب يحتاج إلى كود تفعيل جديد';
+    if (st.inviteBlocked) return 'الحساب محتاج كود تفعيل جديد';
     if (st.inviteValidUntil == null) return 'لا يوجد كود تفعيل مفعل بعد';
     final d = st.inviteDaysLeft;
     if (d <= 0) return 'الكود انتهى';
@@ -13107,7 +12598,7 @@ class _StockPageState extends State<StockPage> {
           titleTextStyle: TextStyle(color: navy, fontSize: 16.5, fontWeight: FontWeight.w800),
           contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
           title: const Text('الكود محجوز'),
-          content: Text('الكود ${srcCode.text.trim()} محجوز لـ «$ownerName». أول كود متاح $free — هل تريد استخدامه؟'),
+          content: Text('الكود ${srcCode.text.trim()} محجوز لـ «$ownerName». أول كود فاضي $free — تحب تستخدمه؟'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('اكتب كودًا آخر')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
@@ -13658,7 +13149,7 @@ class _InventoryPageState extends State<InventoryPage> {
                         await refresh();
                         if (ctx.mounted) Navigator.pop(ctx);
                         if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('تم استرجاع ${r['name']}')));
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('رجعنا ${r['name']}')));
                         }
                       } catch (e) {
                         logIt('MartIQ restore product: $e');
@@ -13697,7 +13188,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
   void _addedFail() {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لم تسجل الكمية. يرجى إعادة المحاولة، وإن تكرر الأمر فأخبرنا.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('لم تسجل الكمية. حاول مرة أخرى، وإن تكرر الأمر فأخبرنا.')));
     }
   }
 
@@ -13737,7 +13228,7 @@ class _InventoryPageState extends State<InventoryPage> {
           content: Text('لديك صنف اسمه «${existing['name']}» بالكود ${existing['code']}.\nهل تريد إضافة الكمية إلى هذا الصنف، أم تسجيله كصنف جديد بكود جديد؟'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, 'new'), child: const Text('صنف جديد')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, 'merge'), child: Text('أضف إلى ${existing['code']}')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'merge'), child: Text('ضيف على ${existing['code']}')),
           ],
         ));
         if (choice == null) return; // قفل النافذة = مفيش إضافة، ومفيش رسالة نجاح
@@ -13757,7 +13248,7 @@ class _InventoryPageState extends State<InventoryPage> {
             titleTextStyle: TextStyle(color: navy, fontSize: 16.5, fontWeight: FontWeight.w800),
             contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
             title: const Text('الكود محجوز'),
-            content: Text('الكود $typedCode محجوز لـ «${same.first['name']}». أول كود متاح $free — هل تريد استخدامه؟'),
+            content: Text('الكود $typedCode محجوز لـ «${same.first['name']}». أول كود فاضي $free — تحب تستخدمه؟'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('اكتب كودًا آخر')),
               FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: kHomeActionColor, foregroundColor: Colors.white), child: Text('استخدم $free')),
@@ -14364,7 +13855,7 @@ class SalesLogCard extends StatelessWidget {
                   Text('الربح: ${profit == null ? '—' : money.format(profit)}', style: TextStyle(color: navy, fontSize: 13)),
                   Text('التاريخ: ${_dayLabel(r['created_at'])}', style: TextStyle(color: navy, fontSize: 13)),
                 ]),
-                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسنًا'))],
+                actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
               ));
             }
             return SingleChildScrollView(
@@ -15582,9 +15073,9 @@ class _ReportViewPageState extends State<ReportViewPage> {
         out.add(_para('كل الأصناف لديك تم بيعها خلال الشهر.'));
       } else {
         for (final p in idle) {
-          out.add(_para('• ${p['name']} — لديك ${money.format(numOf(p['quantity']))} ولا توجد عليها مبيعات'));
+          out.add(_para('• ${p['name']} — عندك ${money.format(numOf(p['quantity']))} ولا توجد عليها مبيعات'));
         }
-        out.add(_para('يمكنك إضافة عرض عليها أو تخفيض سعرها قليلًا لتنشيط حركتها.'));
+        out.add(_para('يمكنك عمل عرض عليها أو تخفيض سعرها قليلًا لتنشط حركتها.'));
       }
       out.add(_para('هذه النصائح مبنية على مبيعاتك ومخزونك، وليست أرقام تقديرية.'));
     }
