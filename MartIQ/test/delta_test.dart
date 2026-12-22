@@ -70,4 +70,17 @@ void main() {
       expect(p.running, isFalse);
     });
   });
+
+  group('سبب فشل المزامنة', () {
+    test('بيظهر كود الخادم ورسالته مش رسالة عامة', () {
+      final t = syncErrorText('PostgrestException(message: invalid input syntax, code: 22P02)');
+      expect(t, contains('22P02'));
+      expect(t, contains('invalid input syntax'));
+      expect(t, isNot('حدثت مشكلة، حاول مرة أخرى'));
+    });
+
+    test('انقطاع الشبكة ليه سبب مفهوم', () {
+      expect(syncErrorText('SocketException: Failed host lookup'), contains('الاتصال بالإنترنت'));
+    });
+  });
 }

@@ -1916,6 +1916,46 @@ String friendlyError(Object e) {
   return kGenericError;
 }
 
+/// التفاصيل التقنية للخطأ: كود الخادم ورسالته — عشان أي فشل يبقى له سبب ظاهر.
+String errorTech(Object e) {
+  try {
+    final dyn = e as dynamic;
+    final code = dyn.code;
+    final msg = dyn.message;
+    final details = dyn.details;
+    final parts = <String>[];
+    if (code is String && code.trim().isNotEmpty) parts.add('كود ${code.trim()}');
+    if (msg is String && msg.trim().isNotEmpty) parts.add(msg.trim());
+    if (details is String && details.trim().isNotEmpty) parts.add(details.trim());
+    if (parts.isNotEmpty) return parts.join(' · ');
+  } catch (_) {}
+  return e
+      .toString()
+      .replaceAll(RegExp(r'^Exception:\s*'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+/// سبب فشل المزامنة بالعربي + التفاصيل التقنية. مفيش رسالة «حاول مرة أخرى» لوحدها.
+String syncErrorText(Object e) {
+  final tech = errorTech(e);
+  final low = tech.toLowerCase();
+  String head;
+  if (low.contains('not signed in') || low.contains('28000') || low.contains('jwt')) {
+    head = 'انتهت صلاحية الدخول. سجّل الدخول من جديد';
+  } else if (low.contains('access_denied') || low.contains('42501')) {
+    head = 'الخادم رفض العملية لهذا الحساب';
+  } else if (low.contains('timeout') || low.contains('timed out')) {
+    head = 'الخادم تأخر في الرد';
+  } else if (RegExp(r'socketexception|failed host lookup|clientexception|connection (refused|closed|reset|terminated|abort)|network|handshake|os error|broken pipe|offline|dns')
+      .hasMatch(low)) {
+    head = 'الاتصال بالإنترنت انقطع أثناء المزامنة';
+  } else {
+    head = 'رفض الخادم طلب المزامنة';
+  }
+  return tech.isEmpty ? head : '$head\n$tech';
+}
+
 /// نص خطأ إداري: بنعرض سبب السيرفر لو فيه كلام مفهوم، وإلا الرسالة العامة.
 String adminErrorText(Object e, String fallback) {
   final raw = e.toString();
@@ -6213,13 +6253,41 @@ class DeltaSync {
     if (raw == null || raw.isEmpty) return <String, String>{};
     try {
       final m = jsonDecode(raw);
-      if (m is Map) return m.map((k, v) => MapEntry('$k', '$v'));
+      if (m is Map) return m.map((k, v) => MapEntry('$k', _normCursor('$v')));
     } catch (_) {}
     return <String, String>{};
   }
 
   Future<void> _saveCursors(SharedPreferences prefs, Map<String, String> c) =>
       prefs.setString(accountScopedKey(_ck('cursors')), jsonEncode(c));
+
+  /// المؤشر بيتخزن دايمًا بشكل {"ts":..,"id":..}. القيم القديمة كانت نص فيه شكل Dart map.
+  static String _normCursor(String v) {
+    final s = v.trim();
+    if (!s.startsWith('{')) return s;
+    try {
+      final m = jsonDecode(s);
+      if (m is Map && m['ts'] != null) {
+        return jsonEncode({'ts': '${m['ts']}', 'id': '${m['id'] ?? ''}'});
+      }
+    } catch (_) {}
+    final ts = RegExp(r'ts:\s*([^,}]+)').firstMatch(s)?.group(1)?.trim();
+    final id = RegExp(r'id:\s*([^,}]+)').firstMatch(s)?.group(1)?.trim();
+    if (ts != null && ts.isNotEmpty) return jsonEncode({'ts': ts, 'id': id ?? ''});
+    return s;
+  }
+
+  /// اللي بيتبعت للسيرفر: object لو المختزن JSON، وإلا نص زي ما هو.
+  static Object _cursorPayload(String v) {
+    final s = v.trim();
+    if (s.startsWith('{')) {
+      try {
+        final m = jsonDecode(s);
+        if (m is Map) return m;
+      } catch (_) {}
+    }
+    return s;
+  }
 
   DateTime _ts(Object? v) => DateTime.tryParse('${v ?? ''}')?.toUtc() ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
@@ -6418,7 +6486,7 @@ class DeltaSync {
       while (pages < 200) {
         pages++;
         final res = await client.rpc('sync_pull', params: {
-          'p_cursors': cursors.map((k, v) => MapEntry(k, v)),
+          'p_cursors': cursors.map((k, v) => MapEntry(k, _cursorPayload(v))),
           'p_max': kPage,
         }).timeout(const Duration(seconds: 90));
         final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
@@ -6461,7 +6529,8 @@ class DeltaSync {
           rowsThisPage += list.length;
         }
         for (final e in newCursors.entries) {
-          cursors['${e.key}'] = '${e.value}';
+          cursors['${e.key}'] =
+              e.value is Map ? jsonEncode(e.value) : _normCursor('${e.value}');
         }
         await _saveCursors(prefs, cursors);
         progress.value = SyncProgress(phase: 'downloading', done: downloaded, total: downTotal, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
@@ -6477,8 +6546,17 @@ class DeltaSync {
       return null;
     } catch (e) {
       logIt('MartIQ delta sync failed: $e');
-      progress.value = SyncProgress(phase: 'failed', done: 0, total: 0, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount, error: friendlyError(e));
-      return 'لم تتم المزامنة. ${friendlyError(e)}';
+      await SyncService.rememberSyncError('delta sync', e);
+      final reason = syncErrorText(e);
+      progress.value = SyncProgress(
+          phase: 'failed',
+          done: 0,
+          total: 0,
+          uploaded: uploaded,
+          downloaded: downloaded,
+          rejected: rejectedCount,
+          error: reason);
+      return reason;
     } finally {
       running = false;
     }
@@ -9852,19 +9930,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPage()));
   }
 
-  Future<void> _showSyncError() async {
-    if (SyncService.lastErrorDetail.isEmpty) return;
-    // التفاصيل التقنية في اللوج بس. اللي بيظهر للمستخدم رسالة قصيرة وزر إعادة محاولة.
-    final friendly = friendlyError(SyncService.lastErrorDetail);
+  Future<void> _showSyncError([String? message]) async {
+    final detail = SyncService.lastErrorDetail;
+    // مفيش رسالة من غير سبب: بنعرض السبب اللي رجع من الخادم، ونسمح بنسخه.
+    final body = (message != null && message.trim().isNotEmpty)
+        ? message.trim()
+        : (detail.isNotEmpty ? syncErrorText(detail) : 'لم يسجل التطبيق تفاصيل هذا الخطأ');
     await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
       backgroundColor: card,
       titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
       contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
-      title: const Text('المزامنة تحتاج محاولة أخرى'),
-      content: Text(friendly, style: const TextStyle(fontSize: 13.5, height: 1.7)),
+      title: const Text('لم تتم المزامنة'),
+      content: SingleChildScrollView(child: Text(body, style: const TextStyle(fontSize: 13.5, height: 1.7))),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
-        FilledButton(onPressed: () async { Navigator.pop(ctx); await SyncService.syncNow(); if (mounted) setState(() {}); }, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('إعادة المحاولة')),
+        TextButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: '${body}\n---\n$detail'));
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  duration: const Duration(seconds: 2), content: Text('تم نسخ تفاصيل الخطأ')));
+            }
+          },
+          child: const Text('انسخ التفاصيل'),
+        ),
+        FilledButton(onPressed: () async { Navigator.pop(ctx); final err = await SyncService.syncNow(); if (mounted) setState(() {}); if (err != null && mounted) _showSyncError(err); }, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('إعادة المحاولة')),
       ],
     ));
   }
@@ -10186,7 +10276,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
                   : sp.phase == 'done'
                       ? sp.label
                       : failed
-                          ? 'توقف عند ${sp.percent}% — ${sp.error ?? 'تعذرت المزامنة'}'
+                          ? 'توقف عند ${sp.percent}% — ${(sp.error ?? 'تعذرت المزامنة').split('\n').first}'
                           : (SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}');
               return _sideCard(
                 Icons.sync,
@@ -10196,7 +10286,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
                   final err = await SyncService.syncNow();
                   if (!mounted) return;
                   setState(() {});
-                  if (err != null) _showSyncError();
+                  if (err != null) _showSyncError(err);
                 },
                 subtitle: subtitle,
                 tint: failed ? danger : null,
@@ -10217,7 +10307,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
             },
           ),
           if (SyncService.lastErrorDetail.isNotEmpty)
-            _sideCard(Icons.error_outline, 'المزامنة تحتاج محاولة أخرى', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
+            _sideCard(Icons.error_outline, 'آخر خطأ في المزامنة', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
           _sideCard(Icons.logout, 'تسجيل الخروج', () async { Navigator.pop(context); if (await _confirmSignOut()) { await widget.onSignOut?.call(); } }),
         ])),
