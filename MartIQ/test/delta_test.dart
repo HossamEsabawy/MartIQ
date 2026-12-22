@@ -192,4 +192,21 @@ void main() {
       expect(backupValueError(data), isNull);
     });
   });
+
+  group('حذف بيانات المحل', () {
+    test('كل الجداول المحلية داخلة في المسح', () {
+      for (final t in kSyncTables) {
+        expect(kLocalWipeTables, contains(t));
+      }
+      expect(kLocalWipeTables, contains('source_products'));
+      expect(kLocalWipeTables, contains('product_barcodes'));
+      expect(kLocalWipeTables, contains('sync_rejects'));
+    });
+
+    test('قاعدة البيانات المقفولة بتتعرف ومش بتتحسب خطأ بيانات', () {
+      expect(SyncService.isDatabaseClosed('DatabaseException(database_closed 1)'), isTrue);
+      expect(SyncService.isDatabaseClosed('PostgrestException(message: denied, code: 42501)'), isFalse);
+      expect(SyncService.isDatabaseClosed('SocketException: Failed host lookup'), isFalse);
+    });
+  });
 }

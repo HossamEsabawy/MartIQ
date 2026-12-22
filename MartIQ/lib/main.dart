@@ -2244,6 +2244,10 @@ class _MartIQBootstrapState extends State<MartIQBootstrap> {
 
 const List<String> kSyncTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'notes'];
 
+/// كل الجداول المحلية اللي «حذف بيانات المحل» بيمسحها — لازم تشمل الكتالوج
+/// والباركود وسجل الرفض كمان، وإلا صفوفهم بتفضل على الجهاز بعد المسح.
+const List<String> kLocalWipeTables = [...kSyncTables, 'source_products', 'product_barcodes', 'sync_rejects'];
+
 /// المفتاح اللي بنستخدمه لتحديث صف واحد في كل جدول.
 /// products مفتاحه code، والباقي id. (expenses ملهاش عمود code خالص)
 const Map<String, String> kSyncKeyColumn = {
@@ -3124,6 +3128,8 @@ class ShopDb {
   Future<void> ensureFor(String accountKey, {bool allowMigrate = false}) async {
     final key = accountKey.trim().toLowerCase();
     if (_db != null && _accountKey == key && !allowMigrate) return;
+    // ممنوع نقفل الملف وفي مزامنة شغالة عليه: نوقفها بهدوء ونستناها تسيبه
+    await SyncService.stopForDbSwitch();
     try {
       await _db?.close();
     } catch (e) {
@@ -3150,6 +3156,8 @@ class ShopDb {
   Future<void> destroyLocal() async {
     final dir = await getApplicationDocumentsDirectory();
     final target = p.join(dir.path, fileNameFor(_accountKey));
+    // نفس القاعدة: مفيش قفل للملف وفي مزامنة شغالة
+    await SyncService.stopForDbSwitch();
     try { await _db?.close(); } catch (e) { logIt('MartIQ db close: $e'); }
     _db = null;
     try {
@@ -3722,9 +3730,20 @@ class ShopDb {
   /// بيمسح كل صفوف كل الجداول (المخزون وحركاته والمبيعات والمشتريات والمردودات
   /// والمصروفات والعملاء والموردين والكتالوج وسجل الرفض) وبيرجع عدد اللي اتحذف،
   /// وبعدها بيتأكد إن كل جدول فاضي فعلًا — لو فيه صفوف باقية بيرمي خطأ بالمتبقي.
-  Future<Map<String, int>> wipeAllData({void Function(int done, int total, String label)? onProgress}) async {
-    ensureNotFrozen();
-    final tables = <String>[...kSyncTables, 'source_products', 'sync_rejects'];
+  /// بيتأكد إن ملف البيانات مفتوح وشغال — لو اتقفل (تبديل حساب أو خطأ) بيفتحه تاني.
+  Future<void> ensureOpen() async {
+    if (_db != null) {
+      try {
+        await _db!.rawQuery('SELECT 1');
+        return;
+      } catch (e) {
+        logIt('MartIQ db ensureOpen: reopening ($e)');
+      }
+    }
+    await init(accountKey: _accountKey);
+  }
+
+  Future<Map<String, int>> _wipeOnce(List<String> tables, void Function(int, int, String)? onProgress) async {
     final counts = <String, int>{};
     var done = 0;
     await db.transaction((txn) async {
@@ -3734,6 +3753,25 @@ class ShopDb {
         onProgress?.call(done, tables.length, t == 'sync_rejects' ? 'سجل الرفض' : (tableLabelAr(t)));
       }
     });
+    return counts;
+  }
+
+  Future<Map<String, int>> wipeAllData({void Function(int done, int total, String label)? onProgress}) async {
+    ensureNotFrozen();
+    // ممنوع نمسح وفي مزامنة شغالة على نفس الملف
+    await SyncService.stopForDbSwitch();
+    await ensureOpen();
+    final tables = kLocalWipeTables;
+    Map<String, int> counts;
+    try {
+      counts = await _wipeOnce(tables, onProgress);
+    } catch (e) {
+      // القاعدة اتقفلت في نص المسح: المعاملة اترجعت، بنفتح الملف ونجرب مرة واحدة تانية
+      if (!SyncService.isDatabaseClosed(e)) rethrow;
+      logIt('MartIQ wipe: db closed mid-transaction, reopening and retrying once');
+      await ensureOpen();
+      counts = await _wipeOnce(tables, onProgress);
+    }
     final left = <String>[];
     for (final t in tables) {
       final n = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM "$t"')) ?? 0;
@@ -6489,6 +6527,10 @@ class DeltaSync {
       final tableErrors = <String, String>{};
       String chunkErr = '';
       for (final t in ordered) {
+        if (SyncService.cancelRequested) {
+          logIt('MartIQ delta: cancelled before table $t');
+          break;
+        }
         var freshCount = 0;
         try {
         // الأصناف لسه فيها صفوف؟ يبقى مانرفعش المرتجعات والمبيعات في اللفة دي
@@ -6611,6 +6653,10 @@ class DeltaSync {
       progress.value = SyncProgress(phase: 'downloading', done: 0, total: 0, uploaded: uploaded, rejected: rejectedCount);
       var pages = 0;
       while (pages < 200) {
+        if (SyncService.cancelRequested) {
+          logIt('MartIQ delta: cancelled during download');
+          break;
+        }
         pages++;
         final res = await client.rpc('sync_pull', params: {
           'p_cursors': cursors.map((k, v) => MapEntry(k, _cursorPayload(v))),
@@ -6641,6 +6687,11 @@ class DeltaSync {
               }
               await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
             } catch (e) {
+              if (SyncService.isDatabaseClosed(e)) {
+                logIt('MartIQ delta apply $table: local db closed, stopping quietly');
+                SyncService.cancelRequested = true;
+                break;
+              }
               logIt('MartIQ delta apply $table failed: $e');
             }
             i++;
@@ -6713,6 +6764,7 @@ class DeltaSync {
       return reason;
     } finally {
       running = false;
+      SyncService.cancelRequested = false;
     }
   }
 
@@ -6930,6 +6982,22 @@ class TrialBlockPage extends StatelessWidget {
 
 class SyncService {
   static bool running = false;
+  /// بيتفعّل لما نطلب من المزامنة توقف بهدوء (تبديل حساب أو حذف ملف البيانات).
+  static bool cancelRequested = false;
+
+  /// قاعدة الجهاز اتقفلت في نص الشغل (sqflite: database_closed) — مش خطأ بيانات
+  /// ولا خطأ صلاحيات، ومينفعش يظهر للمستخدم كخطأ مزامنة.
+  static bool isDatabaseClosed(Object e) => '$e'.toLowerCase().contains('database_closed');
+
+  /// مزامنة شغالة دلوقتي — أي حاجة بتقفل ملف البيانات لازم تستناها.
+  static bool get syncActive => running || DeltaSync.instance.running;
+
+  /// بيطلب من أي مزامنة شغالة توقف بهدوء ويستنى لحد ما تسيب الملف.
+  static Future<void> stopForDbSwitch() async {
+    if (!syncActive) return;
+    cancelRequested = true;
+    await waitIdle(timeout: const Duration(seconds: 10));
+  }
   /// بيتفعّل أثناء «حذف جميع بيانات الحساب» عشان المزامنة ما ترفعش البيانات تاني
   /// في نص الحذف ولا بعده. أي مزامنة أو سحب بيتجاهل نفسه وهو مفعّل.
   static bool paused = false;
@@ -6968,7 +7036,7 @@ class SyncService {
   /// بنستنى أي مزامنة شغالة تخلص قبل المسح، عشان مايرفعش حاجة في النص.
   static Future<void> waitIdle({Duration timeout = const Duration(seconds: 20)}) async {
     final end = DateTime.now().add(timeout);
-    while (running && DateTime.now().isBefore(end)) {
+    while (syncActive && DateTime.now().isBefore(end)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
   }
@@ -6984,6 +7052,12 @@ class SyncService {
   }
 
   static Future<void> _rememberError(String where, Object e) async {
+    if (isDatabaseClosed(e)) {
+      // قاعدة الجهاز اتقفلت في النص: المزامنة توقف بهدوء وتتكرر بعدين
+      logIt('MartIQ sync: local db closed during $where — stopping quietly');
+      cancelRequested = true;
+      return;
+    }
     lastErrorDetail = '[$where] $e';
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -7354,6 +7428,12 @@ class SyncService {
           await db.applyRemoteNote(row);
         }
         } catch (e) {
+          if (isDatabaseClosed(e)) {
+            // الملف اتقفل في نص التطبيق: نوقف بهدوء، والصفوف هتنزل في المزامنة الجاية
+            logIt('MartIQ apply $table: local db closed, stopping quietly');
+            cancelRequested = true;
+            return null;
+          }
           logIt('MartIQ apply $table failed: $e');
           AccountStore.instance.notePermissionError(e);
           if (lastErrorDetail.isEmpty) await _rememberError('apply $table', e);
@@ -12386,7 +12466,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
     setState(() { busy = true; error = null; });
     // ٠) وقف المزامنة والرفع، واستنى أي مزامنة شغالة تخلص قبل أي مسح
     SyncService.paused = true;
-    await SyncService.waitIdle();
+    await SyncService.stopForDbSwitch();
     // ١) امسح الجهاز الأول: الجداول والطابور وعلامات المزامنة.
     // كده مفيش أي صف محلي ممكن يترفع تاني بعد المسح.
     _setStep(0, 'جارٍ مسح بيانات الجهاز…');
@@ -12402,10 +12482,13 @@ class _WipeDataPageState extends State<WipeDataPage> {
     } catch (e) {
       logIt('MartIQ wipe local: $e');
       SyncService.paused = false;
+      final dbClosed = SyncService.isDatabaseClosed(e);
       if (mounted) {
         setState(() {
           busy = false;
-          error = 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. حاول مرة أخرى.';
+          error = dbClosed
+            ? 'قاعدة البيانات كانت مقفولة في نص المسح، فمافيش حاجة اتغيرت. اضغط «حذف البيانات» تاني.'
+            : 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. حاول مرة أخرى.';
         });
       }
       return;
