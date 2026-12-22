@@ -3833,7 +3833,9 @@ class ShopDb {
   }
 
   /// حجم الدفعة: ٢٠٠ صف — السيرفر بيرد في حوالي ١.٤ ثانية، فالـ٢٠٠٠ صف بتبقى ١٠ دفعات.
-  static const int kPushBatch = 200;
+  // دفعة كبيرة: ٢٠٠٠ صف لكل جدول في اللفة. قياس فعلي على الخادم: ٢٠٠٠ صف
+  // في طلب واحد = ٣.٥ ثانية.
+  static const int kPushBatch = 2000;
   Future<List<Map<String, Object?>>> dirtyRows(String table, {int limit = kPushBatch}) {
     // products مفتاحه code وملهاش عمود id خالص — الترتيب لازم يبقى على المفتاح الحقيقي
     final key = kSyncKeyColumn[table] ?? 'id';
@@ -7029,35 +7031,45 @@ class SyncService {
           prepared.add(row);
           payloads.add(payload);
         }
-        // دفعات صغيرة (٢٠ صف) في طلب واحد: نفس عدد الرحلات بيقل ٢٠ مرة.
-        // لو الدفعة فشلت، الرجوع لصف صف بيكون على الدفعة دي بس — مش على الجدول
-        // كله زي 3.4.12 — فسطر واحد مرفوض ما يوقفش الطابور ولا يعلّق النسبة.
-        const int kChunk = 20;
-        final bulkOk = List<bool>.filled(payloads.length, false);
-        for (var s0 = 0; s0 < payloads.length; s0 += kChunk) {
-          final e0 = (s0 + kChunk < payloads.length) ? s0 + kChunk : payloads.length;
-          if (e0 - s0 < 2) continue;
-          setStep('رفع ${s0 + 1}-$e0 من ${payloads.length}');
-          final chunk = <Map<String, dynamic>>[for (var i = s0; i < e0; i++) payloads[i]];
+        // الدفعة كلها في طلب واحد. لو السيرفر رفضها، تقسيم ثنائي متكرر:
+        // النص السليم بيتسجل نجاح، والنص اللي فيه الصف المرفوض بيتقسم تاني
+        // لحد ما نوصل للصف نفسه — فالرفض بيعطّل صفه بس، مش الدفعة.
+        final leftover = <int>[];
+        Future<void> upsertChunk(List<Map<String, dynamic>> chunk) async {
+          if (table == 'products') {
+            await client.from(table).upsert(chunk, onConflict: 'user_id,code').timeout(const Duration(seconds: 60));
+          } else {
+            await client.from(table).upsert(chunk).timeout(const Duration(seconds: 60));
+          }
+        }
+        Future<void> pushRange(List<int> idxs) async {
+          if (idxs.isEmpty) return;
+          setStep('رفع ${idxs.length} صف من ${payloads.length}');
           try {
-            if (table == 'products') {
-              await withRetry(() => client.from(table).upsert(chunk, onConflict: 'user_id,code').timeout(const Duration(seconds: 30)));
-            } else {
-              await withRetry(() => client.from(table).upsert(chunk).timeout(const Duration(seconds: 30)));
-            }
-            for (var i = s0; i < e0; i++) {
-              bulkOk[i] = true;
+            await upsertChunk(<Map<String, dynamic>>[for (final i in idxs) payloads[i]]);
+            for (final i in idxs) {
               done.add('${prepared[i]['sync_id']}');
               _progressDone++;
             }
             _bumpProgress();
           } catch (e) {
-            logIt('MartIQ sync: chunk $table ${s0 + 1}-$e0 failed, row by row: $e');
+            if (idxs.length == 1) {
+              leftover.add(idxs.first);
+              return;
+            }
+            // رفض من السيرفر (قيد/تكرار/قيمة/MQS01) → قسمة. أي خطأ مش من السيرفر
+            // (شبكة أو مهلة) يطلع فوق عشان ما نعملش آلاف الطلبات على اتصال واقع.
+            if (e is! PostgrestException) rethrow;
+            logIt('MartIQ sync: chunk $table (${idxs.length} rows) rejected, splitting: ${_serverCode(e)}');
+            final mid = idxs.length ~/ 2;
+            await pushRange(idxs.sublist(0, mid));
+            await pushRange(idxs.sublist(mid));
           }
         }
-        // الباقي (اللي الدفعة فشلت فيه) صف صف بنفس منطق التصنيف القديم
+        await pushRange(<int>[for (var i = 0; i < payloads.length; i++) i]);
+        // الصفوف اللي اتأكد إنها هي المرفوضة بس: بتعدي على مسار التصنيف القديم
         for (var pi = 0; pi < payloads.length; pi++) {
-          if (bulkOk[pi]) continue;
+          if (!leftover.contains(pi)) continue;
           final row = prepared[pi];
           final payload = payloads[pi];
           setStep('رفع ${pi + 1}/${payloads.length}');
