@@ -12445,11 +12445,29 @@ class _WipeDataPageState extends State<WipeDataPage> {
       _total = kSyncTables.length + 2 + 1 + kSyncTables.length;
       _stepLabel = 'جارٍ التحقق من كلمة المرور…';
     });
-    // كلمة المرور بتتحقق من السيرفر الأول — مفيش حذف بكلمة غلط
+    // كلمة المرور بتتحقق من السيرفر الأول — مفيش حذف بكلمة غلط.
+    // التحقق ده ما بيعملش جلسة جديدة: signInWithPassword كان بيسقط الجلسة الحالية
+    // (قاعدة الجلسة الواحدة) فالمستخدم كان بيلاقي نفسه مسجّل خروج بعد المسح.
     try {
       final email = Supabase.instance.client.auth.currentUser?.email ?? '';
       if (email.isEmpty) throw Exception('no session');
-      await Supabase.instance.client.auth.signInWithPassword(email: email, password: pass.text).timeout(const Duration(seconds: 20));
+      Object? check;
+      try {
+        check = await Supabase.instance.client
+            .rpc('verify_my_password', params: {'p_password': pass.text})
+            .timeout(const Duration(seconds: 20));
+      } catch (e) {
+        final m = '$e';
+        final missing = m.contains('Could not find the function') || m.contains('does not exist') || m.contains('verify_my_password');
+        if (!missing) rethrow;
+        // سيرفر قديم من غير الدالة: نفس التحقق القديم، والجلسة بتتجدد ويفضل داخل
+        logIt('MartIQ wipe: verify_my_password missing, falling back to sign-in');
+        await Supabase.instance.client.auth
+            .signInWithPassword(email: email, password: pass.text)
+            .timeout(const Duration(seconds: 20));
+        check = true;
+      }
+      if (check != true) throw Exception('wrong password');
     } catch (e) {
       logIt('MartIQ wipe password check: $e');
       if (mounted) {
@@ -12536,12 +12554,17 @@ class _WipeDataPageState extends State<WipeDataPage> {
       logIt('MartIQ wipe cloud check: $e');
     }
     logIt('MartIQ wipe cloud leftover: ${cloudLeft.join(",")}');
-    // ٤) خلص الحذف: خروج واضح برسالة، مش انهيار ولا شاشة فاضية
+    // ٤) خلص الحذف والمستخدم بيفضل داخل بحسابه: شاشة فاضية جاهزة للاستيراد
     SyncService.paused = false;
-    if (mounted) setState(() { _step = _total; _stepLabel = 'اكتمل الحذف'; busy = false; done = true; cloudNote = cloudLeft.isEmpty ? null : cloudLeft; });
-    AccountStore.instance.sessionRevokedNotice = 'اتمسحت بيانات المحل من الجهاز ومن السحابة. سجّل دخول تاني عشان تبدأ من جديد.';
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    try { await AccountStore.instance.signOut(); } catch (e) { logIt('MartIQ wipe signOut: $e'); }
+    if (mounted) {
+      setState(() {
+        _step = _total;
+        _stepLabel = 'اتمسحت بيانات المحل';
+        busy = false;
+        done = true;
+        cloudNote = cloudLeft.isEmpty ? null : cloudLeft;
+      });
+    }
   }
 
   Widget _bullet(String t) => Padding(
