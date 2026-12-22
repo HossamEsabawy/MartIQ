@@ -4138,7 +4138,8 @@ const Set<String> _kRequiredFields = {
 const Set<String> _kNonNegativeFields = {
   'products.quantity', 'products.avg_cost', 'products.sale_price',
   'sales.qty', 'sales.unit_price', 'sales.unit_cost', 'sales.revenue',
-  'stock_moves.unit_cost', 'stock_moves.total_cost',
+  // total_cost مش هنا: مردود الشراء بيتخزن بالسالب (الكمية خارجة)
+  'stock_moves.unit_cost',
   'returns.qty', 'returns.unit_price', 'returns.unit_cost', 'returns.amount',
   'expenses.amount', 'stock_moves.target_qty',
 };
@@ -4185,7 +4186,9 @@ String? _rowValueError(String table, Map row, int index) {
     if (v is bool) continue;
     if (v is num) {
       final d = v.toDouble();
-      if (!d.isFinite || d.abs() > 1e12) return 'الملف فيه رقم غير منطقي في $where.';
+      // local_id بيتكتب بالميكروثانية (حوالي ١.٨e15) وبيسع في bigint — الحد الأعلى ليه أوسع
+      final cap = field == 'local_id' ? 9.2e18 : 1e12;
+      if (!d.isFinite || d.abs() > cap) return 'الملف فيه رقم غير منطقي في $where.';
       if (d < 0 && _kNonNegativeFields.contains('$table.$field')) return 'يحتوي الملف على رقم سالب غير منطقي في $where.';
       continue;
     }

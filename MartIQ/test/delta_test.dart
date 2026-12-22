@@ -154,4 +154,42 @@ void main() {
       expect(tableLabelAr('product_barcodes'), 'الباركودات');
     });
   });
+
+  group('فحص ملف النسخة الاحتياطية', () {
+    Map<String, dynamic> fileWith(Map<String, dynamic> extra) => {
+          'app': 'MartIQ',
+          'backupVersion': 1,
+          'products': [],
+          'sales': [],
+          'stock_moves': [],
+          ...extra,
+        };
+
+    test('مردود شراء بـtotal_cost سالب وlocal_id بالميكروثانية بيتقبل', () {
+      final data = fileWith({
+        'stock_moves': [
+          {'code': '1001', 'qty': -2, 'unit_cost': 10, 'total_cost': -20, 'created_at': '2026-12-22T10:00:00Z', 'local_id': 1767000000000000},
+        ],
+      });
+      expect(backupValueError(data), isNull);
+    });
+
+    test('رقم فلكي في الكمية لسه بيترفض', () {
+      final data = fileWith({
+        'sales': [
+          {'code': '1001', 'product_name': 'صنف', 'qty': 5e14, 'unit_price': 10, 'unit_cost': 5, 'revenue': 50, 'created_at': '2026-12-22T10:00:00Z'},
+        ],
+      });
+      expect(backupValueError(data), isNotNull);
+    });
+
+    test('باركود في ملف النسخة بيتقبل', () {
+      final data = fileWith({
+        'product_barcodes': [
+          {'barcode': '6221031234567', 'product_code': '1001', 'created_at': '2026-12-22T10:00:00Z', 'local_id': 1767000000000001},
+        ],
+      });
+      expect(backupValueError(data), isNull);
+    });
+  });
 }
