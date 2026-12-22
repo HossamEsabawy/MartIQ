@@ -6306,14 +6306,16 @@ class DeltaSync {
       // تنظيف الرفض اللي سببه ترتيب التبعيات (كان قبل كده بيترفض بدل ما يتأجل)
       try {
         await db.db.delete('sync_rejects',
-            where: "server_message LIKE ? OR server_message LIKE ? OR server_message LIKE ?",
-            whereArgs: ['%غير موجود في المخزون%', '%مفيش بيعة مطابقة%', '%بيعة%']);
+            where: "server_message LIKE ? OR server_message LIKE ? OR server_message LIKE ? OR server_message LIKE ?",
+            whereArgs: ['%غير موجود في المخزون%', '%مفيش بيعة مطابقة%', '%بيعة%', '%device_id%']);
       } catch (_) {}
 
       // ترتيب الرفع حسب التبعيات: الأصناف الأول، وبعدها اللي بيعتمد عليها
       const order = ['products', 'customers', 'suppliers', 'stock_moves', 'sales', 'returns', 'expenses', 'notes'];
       final ordered = <String>[...order.where(tables.contains), ...tables.where((t) => !order.contains(t))];
 
+      final devId = await deviceId();
+      final devTag = await deviceTag();
       var pushed = 0;
       var productsPending = false;
       final tableErrors = <String, String>{};
@@ -6343,7 +6345,7 @@ class DeltaSync {
           }
           final payload = <Map<String, dynamic>>[];
           for (final r in fresh) {
-            payload.add(_pushPayload(t, r, user.id));
+            payload.add(_pushPayload(t, r, user.id, devId, devTag));
           }
           final res = await client.rpc('sync_delta', params: {
             'p_push': {t: payload},
@@ -6351,6 +6353,20 @@ class DeltaSync {
             'p_max': 1,
           }).timeout(const Duration(seconds: 60));
           final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+          // صفوف معرّفاتها ملك حساب تاني: نولّد لها معرّف جديد محليًا وترتفع في اللفة الجاية
+          final foreign = (m['foreign'] as List?) ?? const [];
+          for (final f in foreign) {
+            if (f is! Map) continue;
+            final ft = '${f['table']}';
+            final fid = '${f['id']}';
+            try {
+              await db.db.update(ft, {'sync_id': newUuid(), 'updated_at': utcIso(DateTime.now())},
+                  where: 'sync_id = ?', whereArgs: [fid]);
+              logIt('MartIQ delta: regenerated local id for $ft row owned by another account');
+            } catch (e) {
+              logIt('MartIQ delta foreign id fix $ft: $e');
+            }
+          }
           final rej = (m['rejected'] as List?) ?? const [];
           for (final e in rej) {
             if (e is! Map) continue;
@@ -6451,7 +6467,7 @@ class DeltaSync {
   }
 
   /// جسم الصف اللي بيتبعت للسيرفر
-  Map<String, dynamic> _pushPayload(String table, Map<String, Object?> r, String userId) {
+  Map<String, dynamic> _pushPayload(String table, Map<String, Object?> r, String userId, String devId, String devTag) {
     final p = <String, dynamic>{
       'id': '${r['sync_id']}',
       'updated_at': utcIso(r['updated_at']),
@@ -6476,6 +6492,7 @@ class DeltaSync {
         'kind': '${r['type'] ?? ''}'.trim().isEmpty ? (numOf(r['qty']) > 0 ? 'purchase' : '') : '${r['type']}',
         'restored': (r['restored'] as int? ?? 0) == 1,
       });
+      p['device_id'] = devId;
       final tq = r['target_qty'];
       if (tq != null) p['target_qty'] = numOf(tq);
     } else if (table == 'sales') {
@@ -6491,8 +6508,10 @@ class DeltaSync {
       });
       final ono = '${r['order_no'] ?? ''}'.trim();
       if (ono.isNotEmpty) p['order_no'] = ono;
+      // السيرفر بيرفض الصف بدون device_id (NOT NULL)
+      p['device_id'] = devId;
       final tag = '${r['device_tag'] ?? ''}'.trim();
-      if (tag.isNotEmpty) p['device_tag'] = tag;
+      p['device_tag'] = tag.isNotEmpty ? tag : devTag;
     } else if (table == 'returns') {
       p.addAll({
         'code': '${r['code']}',
