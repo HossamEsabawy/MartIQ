@@ -1953,7 +1953,12 @@ String syncErrorText(Object e) {
   } else {
     head = 'رفض الخادم طلب المزامنة';
   }
-  return tech.isEmpty ? head : '$head\n$tech';
+  if (tech.isEmpty) return head;
+  // لو النص نفسه عربي مفهوم، اعرضه زي ما هو من غير عنوان عام فوقه
+  if (RegExp(r'[\u0600-\u06FF]').hasMatch(tech) && !low.contains('postgrest')) {
+    return tech;
+  }
+  return '$head\n$tech';
 }
 
 /// نص خطأ إداري: بنعرض سبب السيرفر لو فيه كلام مفهوم، وإلا الرسالة العامة.
@@ -6397,8 +6402,10 @@ class DeltaSync {
       final devId = await deviceId();
       final devTag = await deviceTag();
       var pushed = 0;
+      var failedChunks = 0;
       var productsPending = false;
       final tableErrors = <String, String>{};
+      String chunkErr = '';
       for (final t in ordered) {
         var freshCount = 0;
         try {
@@ -6431,12 +6438,39 @@ class DeltaSync {
           for (final r in fresh) {
             payload.add(_pushPayload(t, r, user.id, devId, devTag));
           }
-          final res = await client.rpc('sync_delta', params: {
-            'p_push': {t: payload},
-            'p_since': '1970-01-01T00:00:00Z',
-            'p_max': 1,
-          }).timeout(const Duration(seconds: 60));
-          final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+          // الدفعة الواحدة بتتعاد ٣ مرات لو الخطأ مؤقت (شبكة/مهلة) قبل ما نستسلم،
+          // وأي فشل ما بيوقفش باقي الدفعات ولا باقي الجداول
+          Map<String, dynamic> m = <String, dynamic>{};
+          var chunkOk = false;
+          for (var attempt = 1; attempt <= 3; attempt++) {
+            try {
+              final res = await client.rpc('sync_delta', params: {
+                'p_push': {t: payload},
+                'p_since': '1970-01-01T00:00:00Z',
+                'p_max': 1,
+              }).timeout(const Duration(seconds: 90));
+              m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+              chunkOk = true;
+              break;
+            } catch (e) {
+              logIt('MartIQ delta push $t chunk attempt $attempt failed: $e');
+              if (attempt == 3 || !SyncService.isNetworkError(e)) {
+                chunkErr = friendlyError(e);
+                break;
+              }
+              await Future<void>.delayed(Duration(seconds: 2 * attempt));
+            }
+          }
+          if (!chunkOk) {
+            // الدفعة دي فشلت بعد المحاولات: نسجلها ونكمل الباقي بدل ما نوقف الجدول
+            rejectedCount += fresh.length;
+            failedChunks++;
+            cur = '${fresh.last['updated_at']}';
+            curId = '${fresh.last['sync_id']}';
+            cursors[t] = cur;
+            await _saveCursors(prefs, cursors);
+            continue;
+          }
           // صفوف معرّفاتها ملك حساب تاني: نولّد لها معرّف جديد محليًا وترتفع في اللفة الجاية
           final foreign = (m['foreign'] as List?) ?? const [];
           for (final f in foreign) {
@@ -6480,6 +6514,7 @@ class DeltaSync {
           );
           if (fresh.length < kChunk) break;
         }
+        if (chunkErr.isNotEmpty && !tableErrors.containsKey(t)) tableErrors[t] = chunkErr;
         if (t == 'products' && freshCount >= kChunk) productsPending = true;
         } catch (e) {
           // جدول واحد يفشل ما يوقفش باقي الجداول
@@ -6516,15 +6551,11 @@ class DeltaSync {
             if (raw is! Map) continue;
             try {
               final rid = '${raw['id']}';
-              // صف رفعناه إحنا في نفس الدورة وبنفس وقت التعديل — رجع صدى، يتخطى.
-              // لو السيرفر عنده وقت أحدث (جهاز تاني عدّله) بينزل عادي.
-              final mine = pushedIds[table]?[rid];
-              if (mine != null) {
-                final sts = DateTime.tryParse('${raw['updated_at']}');
-                if (sts != null && sts.difference(mine).inSeconds.abs() < 2) {
-                  i++;
-                  continue;
-                }
+              // صف رفعناه إحنا في نفس الدورة — رجع صدى، يتخطى بالمعرّف.
+              // (السيرفر بيحط updated_at = now() في sync_stamp، فمقارنة الوقت مش بتنفع)
+              if (pushedIds[table]?.containsKey(rid) ?? false) {
+                i++;
+                continue;
               }
               await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
             } catch (e) {
@@ -6551,12 +6582,25 @@ class DeltaSync {
       }
 
       progress.value = SyncProgress(phase: 'done', done: 1, total: 1, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
-      // جدول فشل في الرفع: ما نعلنش نجاح كاذب، والسبب يظهر للمستخدم
+      // الكتالوج («مصدري») والباركود: مسار منفصل مش في جداول دلتا.
+      // من غير السطرين دول مايتزامنوش خالص (كانوا بيتنادوا من جسم قديم ميت).
+      try {
+        await db.syncSourceProducts(client, user.id);
+      } catch (e) {
+        logIt('MartIQ delta source_products: $e');
+      }
+      try {
+        await db.syncProductBarcodes(client, user.id);
+      } catch (e) {
+        logIt('MartIQ delta barcodes: $e');
+      }
+
+      // جدول فشل في الرفع: ما نعلنش نجاح زائف، والسبب يظهر للمستخدم
       if (tableErrors.isNotEmpty) {
         final firstKey = tableErrors.keys.first;
         final firstMsg = tableErrors[firstKey]!;
         await SyncService.rememberSyncError('push $firstKey', firstMsg);
-        final reason = syncErrorText(firstMsg);
+        final reason = syncErrorText('فشل رفع «${tableLabelAr(firstKey)}»: $firstMsg');
         progress.value = SyncProgress(
             phase: 'failed',
             done: 0,
