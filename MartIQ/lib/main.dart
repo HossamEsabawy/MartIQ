@@ -362,7 +362,7 @@ String rejectReasonAr(String raw) {
   if (low.contains('check constraint') || low.contains('23514')) return 'قيمة مرفوضة حسب قواعد الخادم';
   if (low.contains('invalid input syntax') || low.contains('22p02')) return 'قيمة بصيغة غير صحيحة في السطر';
   if (low.contains('permission denied') || low.contains('42501')) return 'مرفوض: صلاحية أو تفعيل الحساب';
-  if (low.contains('jwt') || low.contains('session')) return 'انتهت الجلسة — سجّل دخول تاني';
+  if (low.contains('jwt') || low.contains('session')) return 'انتهت الجلسة — يُرجى تسجيل الدخول من جديد';
   if (low.contains('schema cache') || low.contains('does not exist') || low.contains('relation')) {
     return 'الخادم مش لاقي الجدول أو العمود المطلوب';
   }
@@ -4784,7 +4784,7 @@ class AccountStore {
         isAdmin = false;
         isFrozen = false;
         isDeleted = false;
-        sessionNotice = 'انتهت الجلسة. سجل الدخول مرة أخرى.';
+        sessionNotice = 'انتهت الجلسة. يُرجى تسجيل الدخول مرة أخرى.';
         _sessionEmail = '';
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove('session_email');
@@ -4927,7 +4927,7 @@ class AccountStore {
         if (m.contains('invalid refresh token') || m.contains('refresh token not found') || m.contains('session_not_found') || m.contains('jwt expired')) {
           pendingEmail = false;
           signedIn = false;
-          throw Exception('انتهت الجلسة. سجل الدخول مرة أخرى');
+          throw Exception('انتهت الجلسة. يُرجى تسجيل الدخول مرة أخرى');
         }
         if (m.contains('email not confirmed')) {
           pendingEmail = true;
@@ -5251,7 +5251,7 @@ class AccountStore {
     }
     logIt('MartIQ session: server says the session is gone');
     // خروج برسالة واضحة بدل الخروج الصامت
-    sessionRevokedNotice = 'انتهت جلستك على الخادم. سجّل دخول تاني — بياناتك على الجهاز زي ما هي.';
+    sessionRevokedNotice = 'انتهت جلستك على الخادم. يُرجى تسجيل الدخول مرة أخرى.';
     try { await signOut(); } catch (_) {}
   }
 
@@ -13580,7 +13580,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       }
       oldPass.clear(); pass.clear(); pass2.clear();
       // الجلسات القديمة بتتلغي من السيرفر، فبنطلع محلي ونطلب دخول بكلمة المرور الجديدة
-      AccountStore.instance.sessionNotice = 'اتغيرت كلمة المرور. سجل دخول بكلمة المرور الجديدة.';
+      AccountStore.instance.sessionNotice = 'تم تغيير كلمة المرور. يُرجى تسجيل الدخول بكلمة المرور الجديدة.';
       await AccountStore.instance.signOut();
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } catch (e) {
