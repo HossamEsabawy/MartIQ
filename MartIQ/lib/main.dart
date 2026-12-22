@@ -6314,7 +6314,8 @@ class DeltaSync {
       const order = ['products', 'customers', 'suppliers', 'stock_moves', 'sales', 'returns', 'expenses', 'notes'];
       final ordered = <String>[...order.where(tables.contains), ...tables.where((t) => !order.contains(t))];
 
-      final pushedIds = <String, Set<String>>{};
+      // معرّف الصف → وقت التعديل اللي رفعناه، عشان نمسك الرجع الصدى بدقة
+      final pushedIds = <String, Map<String, DateTime>>{};
       final devId = await deviceId();
       final devTag = await deviceTag();
       var pushed = 0;
@@ -6343,7 +6344,10 @@ class DeltaSync {
           if (fresh.isEmpty) break;
           for (final r in fresh) {
             seen.add('${r['sync_id']}');
-            (pushedIds[t] ??= <String>{}).add('${r['sync_id']}');
+            final pts = DateTime.tryParse(utcIso(r['updated_at']));
+            if (pts != null) {
+              (pushedIds[t] ??= <String, DateTime>{})['${r['sync_id']}'] = pts;
+            }
           }
           final payload = <Map<String, dynamic>>[];
           for (final r in fresh) {
@@ -6434,10 +6438,15 @@ class DeltaSync {
             if (raw is! Map) continue;
             try {
               final rid = '${raw['id']}';
-              // صف رفعناه إحنا في نفس الدورة — ما ينزلش تاني (مفيش رجع صدى)
-              if (pushedIds[table]?.contains(rid) ?? false) {
-                i++;
-                continue;
+              // صف رفعناه إحنا في نفس الدورة وبنفس وقت التعديل — رجع صدى، يتخطى.
+              // لو السيرفر عنده وقت أحدث (جهاز تاني عدّله) بينزل عادي.
+              final mine = pushedIds[table]?[rid];
+              if (mine != null) {
+                final sts = DateTime.tryParse('${raw['updated_at']}');
+                if (sts != null && sts.difference(mine).inSeconds.abs() < 2) {
+                  i++;
+                  continue;
+                }
               }
               await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
             } catch (e) {
