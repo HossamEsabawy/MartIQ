@@ -145,4 +145,13 @@ void main() {
       expect(noteDocumentFromRaw(''), isNull);
     });
   });
+
+  group('النسخة الاحتياطية', () {
+    test('الباركودات داخلة في جداول النسخة والاستعادة', () {
+      expect(kBackupTables, contains('product_barcodes'));
+      expect(kBackupTables, contains('notes'));
+      expect(kBackupTables, contains('source_products'));
+      expect(tableLabelAr('product_barcodes'), 'الباركودات');
+    });
+  });
 }

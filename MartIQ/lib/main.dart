@@ -4016,6 +4016,8 @@ class ShopDb {
     'source_products': await db.query('source_products'),
     // نفس الحكاية للملاحظات: كانت بره النسخة الاحتياطية فكانت بتضيع مع أي استرجاع
     'notes': await db.query('notes'),
+    // والباركودات كمان: ربط الباركود الطويل بكود الصنف
+    'product_barcodes': await db.query('product_barcodes'),
   };
 
   /// بيرجع عدد الصفوف اللي اتحطت لكل جدول، عشان شاشة الاستعادة تعرضه.
@@ -4038,9 +4040,11 @@ class ShopDb {
       if (data['source_products'] is List) await txn.delete('source_products');
       // ملف قديم من غير ملاحظات: منمسحش اللي على الجهاز زي باقي الجداول
       if (data['notes'] is List) await txn.delete('notes');
+      // نفس القاعدة للباركودات
+      if (data['product_barcodes'] is List) await txn.delete('product_barcodes');
       onProgress?.call(0.15);
       var tablesDone = 0;
-      for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products', 'notes']) {
+      for (final table in ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products', 'notes', 'product_barcodes']) {
         final values = data[table];
         if (values is List) {
           for (final row in values) {
@@ -4062,7 +4066,7 @@ class ShopDb {
           }
         }
         tablesDone++;
-        onProgress?.call(0.15 + 0.65 * tablesDone / 9);
+        onProgress?.call(0.15 + 0.65 * tablesDone / 10);
       }
       // نسخة احتياطية قديمة ممكن تبقى من غير أرقام أوردر — جوه نفس المعاملة
       // عشان الاستعادة تبقى كاملة أو مفيش، ومحدش يشوف بيانات نص-نص.
@@ -4099,7 +4103,7 @@ class ShopDb {
 // حدود ملف النسخة الاحتياطية: الحجم قبل فك التشفير، وعدد الصفوف الكلي.
 const int kBackupMaxBytes = 25 * 1024 * 1024;
 const int kBackupMaxRows = 200000;
-const List<String> kBackupTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products', 'notes'];
+const List<String> kBackupTables = ['products', 'stock_moves', 'sales', 'expenses', 'returns', 'customers', 'suppliers', 'source_products', 'notes', 'product_barcodes'];
 
 /// سقف صفوف لكل جدول: ملف فيه أكتر من كده بيترفض كله.
 const int kTableMaxRows = 20000;
@@ -4115,6 +4119,7 @@ String tableLabelAr(String table) => const {
   'suppliers': 'الموردين',
   'source_products': 'كتالوج الأصناف',
   'notes': 'الملاحظات',
+  'product_barcodes': 'الباركودات',
 }[table] ?? 'البيانات';
 
 const Set<String> _kRequiredFields = {
@@ -4125,6 +4130,7 @@ const Set<String> _kRequiredFields = {
   'expenses.title',
   'customers.name', 'suppliers.name',
   'source_products.source_code', 'source_products.product_name',
+  'product_barcodes.barcode', 'product_barcodes.product_code',
   'notes.note_key',
 };
 
