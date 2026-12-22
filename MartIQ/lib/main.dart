@@ -6543,6 +6543,23 @@ class DeltaSync {
     return s;
   }
 
+  /// المؤشر ممكن يكون نص وقت بسيط، أو {"ts":..,"id":..} جاي من السحب.
+  /// لازم يتفكّ لوقت ومعرّف قبل أي مقارنة: مقارنة النص الكامل بالوقت المخزّن
+  /// ما بتطابقش أي صف، فالرفع بيسيب كل حاجة من غير ما يرفعها.
+  static (String, String) _cursorParts(String v) {
+    final s = v.trim();
+    if (!s.startsWith('{')) return (s, '');
+    try {
+      final m = jsonDecode(s);
+      if (m is Map) {
+        final ts = '${m['ts'] ?? ''}'.trim();
+        final id = '${m['id'] ?? ''}'.trim();
+        if (ts.isNotEmpty) return (ts, id);
+      }
+    } catch (_) {}
+    return (kEpoch, '');
+  }
+
   DateTime _ts(Object? v) => DateTime.tryParse('${v ?? ''}')?.toUtc() ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
   /// تحويل قيمة السيرفر لشكل التخزين المحلي
@@ -6682,6 +6699,16 @@ class DeltaSync {
     }
   }
 
+  /// للتستات بس: نفس استعلام الرفع بالظبط (الصفوف المؤهلة للرفع من مؤشر معيّن).
+  @visibleForTesting
+  Future<List<Map<String, Object?>>> pushEligibleForTest(ShopDb db, String table, String cursor) {
+    final parts = _cursorParts(cursor);
+    return db.db.rawQuery(
+      'SELECT * FROM $table WHERE dirty = 1 AND ((updated_at > ?) OR (updated_at = ? AND sync_id > ?)) ORDER BY updated_at ASC, sync_id ASC LIMIT ?',
+      [parts.$1, parts.$1, parts.$2, kChunk],
+    );
+  }
+
   /// للتستات بس: نفس اللي بيحصل بعد السحب — صفحة صفوف جاية من السيرفر.
   @visibleForTesting
   Future<int> applyPageForTest(ShopDb db, String table, List<Map<String, dynamic>> rows) async =>
@@ -6735,7 +6762,7 @@ class DeltaSync {
       final pushCounts = <String, int>{};
       var toPush = 0;
       for (final t in tables) {
-        final cur = cursors[t] ?? kEpoch;
+        final cur = _cursorParts(cursors[t] ?? kEpoch).$1;
         // الرفع للصفوف المعدّلة محليًا بس: الصفوف اللي جاية من السحب dirty = 0 وعمرها ما تترفع تاني
         final rows = await db.db.rawQuery('SELECT COUNT(*) AS c FROM $t WHERE dirty = 1 AND updated_at >= ?', [cur]);
         final n = ((rows.first['c'] as num?) ?? 0).toInt();
@@ -6777,10 +6804,11 @@ class DeltaSync {
           logIt('MartIQ delta: $t deferred until products finish');
           continue;
         }
-        var cur = cursors[t] ?? kEpoch;
         // مؤشر مركّب (وقت + معرّف): صفوف كتير ممكن يكون ليها نفس الوقت بالظبط،
         // فالمقارنة بالوقت لوحده كانت بتعيد نفس الدفعة وتوقف الرفع.
-        var curId = '';
+        final cursorParts = _cursorParts(cursors[t] ?? kEpoch);
+        var cur = cursorParts.$1;
+        var curId = cursorParts.$2;
         final seen = <String>{};
         while (true) {
           final rows = await db.db.rawQuery(
