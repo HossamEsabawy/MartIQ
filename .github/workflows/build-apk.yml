@@ -1,12 +1,12 @@
 name: Build MartIQ APK
 
 on:
+  # مفيش بناء تلقائي على كل كوميت: دقايق Actions محدودة، فالبناء بقى
+  # على tag (v*) أو تشغيل يدوي بس.
   workflow_dispatch:
   push:
-    branches: [ main ]
-    paths:
-      - 'MartIQ/**'
-      - '.github/workflows/build-apk.yml'
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
