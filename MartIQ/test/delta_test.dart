@@ -60,7 +60,7 @@ void main() {
       const p = SyncProgress(phase: 'uploading', done: 500, total: 2000, uploaded: 500);
       expect(p.percent, 25);
       expect(p.ratio, closeTo(0.25, 0.001));
-      expect(p.label, 'رفع 500 من 2000');
+      expect(p.label, 'رفع 500 من 2000 · 25% · فاضل 1500');
       expect(p.running, isTrue);
     });
 

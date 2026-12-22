@@ -6314,6 +6314,7 @@ class DeltaSync {
       const order = ['products', 'customers', 'suppliers', 'stock_moves', 'sales', 'returns', 'expenses', 'notes'];
       final ordered = <String>[...order.where(tables.contains), ...tables.where((t) => !order.contains(t))];
 
+      final pushedIds = <String, Set<String>>{};
       final devId = await deviceId();
       final devTag = await deviceTag();
       var pushed = 0;
@@ -6342,6 +6343,7 @@ class DeltaSync {
           if (fresh.isEmpty) break;
           for (final r in fresh) {
             seen.add('${r['sync_id']}');
+            (pushedIds[t] ??= <String>{}).add('${r['sync_id']}');
           }
           final payload = <Map<String, dynamic>>[];
           for (final r in fresh) {
@@ -6404,7 +6406,8 @@ class DeltaSync {
         }
       }
 
-      // (٣) التنزيل: صفحات بمؤشر لكل جدول
+      // (٣) التنزيل: الصفوف اللي رفعها الجهاز ده في نفس الدورة بتتخطى،
+      // فاللي بينزل = تغييرات أجهزة تانية بس (مفيش رجع صدى).
       var downTotal = 0;
       progress.value = SyncProgress(phase: 'downloading', done: 0, total: 0, uploaded: uploaded, rejected: rejectedCount);
       var pages = 0;
@@ -6430,6 +6433,12 @@ class DeltaSync {
           for (final raw in list) {
             if (raw is! Map) continue;
             try {
+              final rid = '${raw['id']}';
+              // صف رفعناه إحنا في نفس الدورة — ما ينزلش تاني (مفيش رجع صدى)
+              if (pushedIds[table]?.contains(rid) ?? false) {
+                i++;
+                continue;
+              }
               await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
             } catch (e) {
               logIt('MartIQ delta apply $table failed: $e');
