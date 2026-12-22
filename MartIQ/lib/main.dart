@@ -6181,8 +6181,8 @@ class SyncProgress {
   String get label {
     switch (phase) {
       case 'preparing': return 'تجهيز الصفوف…';
-      case 'uploading': return 'رفع $done من $total';
-      case 'downloading': return 'تنزيل $done من $total';
+      case 'uploading': return 'رفع $done من $total · $percent% · فاضل ${(total - done).clamp(0, total)}';
+      case 'downloading': return total > 0 ? 'تنزيل $done من $total · $percent% · فاضل ${(total - done).clamp(0, total)}' : 'تنزيل $done صف';
       case 'applying': return 'تطبيق $done من $total';
       case 'done': return 'تمت — رفع $uploaded · نزّل $downloaded${rejected > 0 ? ' · مرفوض $rejected' : ''}';
       case 'failed': return error ?? 'تعذرت المزامنة';
@@ -6347,6 +6347,7 @@ class DeltaSync {
       }
 
       // (٣) التنزيل: صفحات بمؤشر لكل جدول
+      var downTotal = 0;
       progress.value = SyncProgress(phase: 'downloading', done: 0, total: 0, uploaded: uploaded, rejected: rejectedCount);
       var pages = 0;
       while (pages < 200) {
@@ -6383,7 +6384,9 @@ class DeltaSync {
           cursors['${e.key}'] = '${e.value}';
         }
         await _saveCursors(prefs, cursors);
-        progress.value = SyncProgress(phase: 'downloading', done: downloaded, total: downloaded, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+        progress.value = SyncProgress(phase: 'downloading', done: downloaded, total: downTotal, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+        final rem = (m['remaining'] as num?)?.toInt() ?? 0;
+        downTotal = downloaded + rem;
         final more = m['more'] == true;
         if (!more || rowsThisPage == 0) break;
       }
@@ -10096,11 +10099,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
               final busy = sp.running;
               final failed = sp.phase == 'failed';
               final subtitle = busy
-                  ? '${sp.label}${sp.total > 0 ? ' · ${sp.percent}%' : ''}'
+                  ? sp.label
                   : sp.phase == 'done'
                       ? sp.label
                       : failed
-                          ? (sp.error ?? 'تعذرت المزامنة')
+                          ? 'توقف عند ${sp.percent}% — ${sp.error ?? 'تعذرت المزامنة'}'
                           : (SyncService.lastSyncLabel.isEmpty ? 'آخر مزامنة: -' : 'آخر مزامنة: ${SyncService.lastSyncLabel}');
               return _sideCard(
                 Icons.sync,
@@ -10122,7 +10125,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
                           Text(sp.total > 0 ? '${sp.percent}%' : '', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: navy)),
                         ]),
                       )
-                    : null,
+                    : sp.phase == 'done'
+                        ? Icon(Icons.check_circle_rounded, size: 26, color: sage)
+                        : failed
+                            ? Icon(Icons.error_outline_rounded, size: 26, color: danger)
+                            : null,
               );
             },
           ),
