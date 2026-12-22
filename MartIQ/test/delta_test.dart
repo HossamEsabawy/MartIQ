@@ -83,4 +83,32 @@ void main() {
       expect(syncErrorText('SocketException: Failed host lookup'), contains('الاتصال بالإنترنت'));
     });
   });
+
+  group('ربح المرتجع بيتحسب بمعادلة الخادم', () {
+    // نفس فحص الخادم: abs(round(profit,2) - round(-qty*(price-cost),2)) > 0.005 يبقى مرفوض
+    bool serverAccepts(double profit, double qty, double price, double cost) =>
+        (round2(profit) - round2(-(qty * (price - cost)))).abs() <= 0.005;
+
+    test('تكلفة متخزنة مقربة 33.33 والربح محسوب بـ33.333333', () {
+      const qty = 12.0, price = 40.0, cost = 33.33;
+      const stored = -80.000004; // محسوب بتكلفة 33.333333
+      expect(serverAccepts(stored, qty, price, cost), isFalse); // الصف القديم كان بيترفض
+      final sent = returnProfitOf(qty, price, cost);
+      expect(sent, -80.04);
+      expect(serverAccepts(sent, qty, price, cost), isTrue);
+    });
+
+    test('ربح بإشارة مقلوبة', () {
+      const qty = 12.0, price = 40.0, cost = 33.33;
+      const stored = 80.04;
+      expect(serverAccepts(stored, qty, price, cost), isFalse);
+      expect(returnProfitOf(qty, price, cost), -80.04);
+    });
+
+    test('الإجمالي = الكمية × السعر مقرّب لقرشين', () {
+      expect(returnAmountOf(12, 40), 480);
+      expect(returnAmountOf(3, 33.333333), 100);
+      expect(round2(-(12 * (40 - 33.333333))), -80);
+    });
+  });
 }

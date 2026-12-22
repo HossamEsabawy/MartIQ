@@ -337,6 +337,14 @@ double round2(num v) {
   return (d * 100).roundToDouble() / 100;
 }
 
+/// إجمالي المرتجع بنفس معادلة الخادم: الكمية × السعر، مقرّب لقرشين.
+double returnAmountOf(num qty, num unitPrice) => round2(numOf(qty) * numOf(unitPrice));
+
+/// ربح المرتجع بنفس معادلة الخادم بالحرف: -(الكمية × (السعر - التكلفة))، مقرّب لقرشين.
+/// الخادم بيرفض أي صف الربح فيه مش مطابق للقيم اللي في الصف نفسه.
+double returnProfitOf(num qty, num unitPrice, num unitCost) =>
+    round2(-(numOf(qty) * (numOf(unitPrice) - numOf(unitCost))));
+
 /// مفتاح مقارنة أسماء الأصناف: بيتجاهل التشكيل والهمزات والتاء المربوطة والمسافات الزيادة.
 String nameKey(String v) {
   var t = v.trim().toLowerCase();
@@ -2292,6 +2300,31 @@ Future<void> ensureReturnsTable(Database d) async {
   await d.execute('''CREATE TABLE IF NOT EXISTS returns(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, product_name TEXT NOT NULL, kind TEXT NOT NULL, qty REAL NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL, amount REAL NOT NULL, profit_delta REAL NOT NULL DEFAULT 0, reason TEXT, created_at TEXT NOT NULL, updated_at TEXT, sync_id TEXT, dirty INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, remote_updated_at TEXT)''');
 }
 
+/// تصليح مرة واحدة (v11): ربح المرتجعات القديمة بيتعاد حسابه من قيم الصف نفسه
+/// بنفس معادلة الخادم، عشان الصفوف اللي كانت بتترفض ترفع، وتقارير الأرباح
+/// تبقى متسقة مع اللي بيترفع. الصفوف المتصلحة بتتعلم dirty=1 عشان ترفع تاني.
+Future<void> fixLegacyReturnProfit(Database d) async {
+  try {
+    final now = utcIso(DateTime.now());
+    final n = await d.rawUpdate(
+      "UPDATE returns SET profit_delta = round(-(qty * (unit_price - unit_cost)), 2), "
+      "dirty = 1, updated_at = ? "
+      "WHERE COALESCE(deleted, 0) = 0 AND kind = 'sale' "
+      "AND qty IS NOT NULL AND unit_price IS NOT NULL AND unit_cost IS NOT NULL "
+      "AND ABS(profit_delta - (-(qty * (unit_price - unit_cost)))) > 0.005",
+      [now],
+    );
+    // حجز قديم لنفس السبب بيتشال، والصف هيرفع من جديد بالقيمة الصح
+    try {
+      await d.delete('sync_rejects',
+          where: "table_name = 'returns' AND server_message LIKE ?", whereArgs: ['%ربح المرتجع%']);
+    } catch (_) {}
+    logIt('MartIQ returns profit repair: $n rows');
+  } catch (e) {
+    logIt('MartIQ returns profit repair: $e');
+  }
+}
+
 /// ترقيم الأوردر الجديد: خمس خانات من 10000 لـ 99999.
 /// الأرقام القديمة بتفضل زي ما هي ومش بتتعاد كتابتها، والجديد بيتأكد إن
 /// الرقم مش مستخدم قبل كده، ولو مستخدم بيقفز للي بعده.
@@ -2933,7 +2966,7 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 10,
+  Future<Database> _openDb(String path) => openDatabase(path, version: 11,
     onCreate: (d, v) => createMartiqSchema(d),
     onUpgrade: (d, old, current) async {
       if (old < 2) {
@@ -2943,6 +2976,7 @@ class ShopDb {
       if (old < 8) await ensureBarcodeTable(d);
       if (old < 9) await ensureExpensesDueDate(d);
       if (old < 10) await ensureNotesTable(d);
+      if (old < 11) await fixLegacyReturnProfit(d);
     });
 
   /// نفس صيغة accountScopedKey بس بالمفتاح اللي معانا مش من الجلسة.
@@ -6722,8 +6756,11 @@ class DeltaSync {
         'qty': numOf(r['qty']),
         'unit_price': numOf(r['unit_price']),
         'unit_cost': numOf(r['unit_cost']),
-        'amount': numOf(r['amount']),
-        'profit_delta': numOf(r['profit_delta']),
+        // الإجمالي والربح بيتعاد حسابهم من قيم الصف نفسه بنفس معادلة الخادم:
+        // الصفوف القديمة اللي الربح فيها محسوب بسعر/تكلفة غير اللي في الصف
+        // كانت بتترفض من الخادم للأبد.
+        'amount': returnAmountOf(numOf(r['qty']), numOf(r['unit_price'])),
+        'profit_delta': returnProfitOf(numOf(r['qty']), numOf(r['unit_price']), numOf(r['unit_cost'])),
       });
       final reason = '${r['reason'] ?? ''}'.trim();
       if (reason.isNotEmpty) p['reason'] = reason;
@@ -7460,9 +7497,10 @@ class SyncService {
               'qty': numOf(row['qty']),
               'unit_price': numOf(row['unit_price']),
               'unit_cost': numOf(row['unit_cost']),
-              // نفس الحكاية: القيمة لازم تساوي الكمية × السعر بالظبط
-              'amount': round2(numOf(row['qty']) * numOf(row['unit_price'])),
-              'profit_delta': round2(numOf(row['profit_delta'])),
+              // نفس الحكاية: القيمة لازم تساوي الكمية × السعر بالظبط،
+              // والربح لازم يساوي -(الكمية × (السعر - التكلفة)) بالظبط
+              'amount': returnAmountOf(numOf(row['qty']), numOf(row['unit_price'])),
+              'profit_delta': returnProfitOf(numOf(row['qty']), numOf(row['unit_price']), numOf(row['unit_cost'])),
               'reason': row['reason'],
               // السيرفر بيرجعها boolean، والقيمة الافتراضية ١ (بيأثر على المخزون)
               'stock_applied': (row['stock_applied'] as int? ?? 1) == 1,
