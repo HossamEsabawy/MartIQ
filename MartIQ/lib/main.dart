@@ -14137,7 +14137,7 @@ class _StockPageState extends State<StockPage> {
         child: Row(children: [
           Icon(Icons.qr_code_2, size: 18, color: navy),
           const SizedBox(width: 8),
-          Text('مصدري', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: navy)),
+          Text('أكواد الأصناف', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: navy)),
           const Spacer(),
           Text('${sources.length} كود', style: TextStyle(fontSize: 11.5, color: muted, fontWeight: FontWeight.w600)),
         ]),
