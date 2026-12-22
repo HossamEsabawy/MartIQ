@@ -6303,13 +6303,40 @@ class DeltaSync {
       progress.value = SyncProgress(phase: toPush > 0 ? 'uploading' : 'downloading', total: toPush > 0 ? toPush : 0);
 
       // (٢) الرفع: دفعات ٥٠٠ صف
+      // تنظيف الرفض اللي سببه ترتيب التبعيات (كان قبل كده بيترفض بدل ما يتأجل)
+      try {
+        await db.db.delete('sync_rejects',
+            where: "server_message LIKE ? OR server_message LIKE ? OR server_message LIKE ?",
+            whereArgs: ['%غير موجود في المخزون%', '%مفيش بيعة مطابقة%', '%بيعة%']);
+      } catch (_) {}
+
+      // ترتيب الرفع حسب التبعيات: الأصناف الأول، وبعدها اللي بيعتمد عليها
+      const order = ['products', 'customers', 'suppliers', 'stock_moves', 'sales', 'returns', 'expenses', 'notes'];
+      final ordered = <String>[...order.where(tables.contains), ...tables.where((t) => !order.contains(t))];
+
       var pushed = 0;
-      for (final t in tables) {
+      var productsPending = false;
+      final tableErrors = <String, String>{};
+      for (final t in ordered) {
+        var freshCount = 0;
+        try {
+        // الأصناف لسه فيها صفوف؟ يبقى مانرفعش المرتجعات والمبيعات في اللفة دي
+        if (productsPending && (t == 'sales' || t == 'returns' || t == 'stock_moves')) {
+          logIt('MartIQ delta: $t deferred until products finish');
+          continue;
+        }
         var cur = cursors[t] ?? kEpoch;
+        // مؤشر مركّب (وقت + معرّف): صفوف كتير ممكن يكون ليها نفس الوقت بالظبط،
+        // فالمقارنة بالوقت لوحده كانت بتعيد نفس الدفعة وتوقف الرفع.
+        var curId = '';
         final seen = <String>{};
         while (true) {
-          final rows = await db.db.query(t, where: 'updated_at >= ?', whereArgs: [cur], orderBy: 'updated_at ASC', limit: kChunk);
+          final rows = await db.db.rawQuery(
+            'SELECT * FROM $t WHERE (updated_at > ?) OR (updated_at = ? AND sync_id > ?) ORDER BY updated_at ASC, sync_id ASC LIMIT ?',
+            [cur, cur, curId, kChunk],
+          );
           final fresh = rows.where((r) => !seen.contains('${r['sync_id']}')).toList();
+          freshCount = fresh.length;
           if (fresh.isEmpty) break;
           for (final r in fresh) {
             seen.add('${r['sync_id']}');
@@ -6325,14 +6352,23 @@ class DeltaSync {
           }).timeout(const Duration(seconds: 60));
           final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
           final rej = (m['rejected'] as List?) ?? const [];
-          rejectedCount += rej.length;
           for (final e in rej) {
-            if (e is Map) await db.recordReject(table: t, row: {'sync_id': '${e['id']}', 'code': ''}, serverCode: '${e['code']}', message: '${e['message']}');
+            if (e is! Map) continue;
+            final msg = '${e['message']}';
+            // مش رفض حقيقي: الصنف أو البيعة لسه ما وصلوش السيرفر — الصف يتأجل للفة الجاية
+            final defer = msg.contains('غير موجود في المخزون') || msg.contains('مفيش بيعة مطابقة') || msg.contains('MQS01');
+            if (defer) {
+              logIt('MartIQ delta: $t row deferred (dependency): $msg');
+              continue;
+            }
+            rejectedCount++;
+            await db.recordReject(table: t, row: {'sync_id': '${e['id']}', 'code': ''}, serverCode: '${e['code']}', message: msg);
           }
           final appliedN = (m['applied'] as num?)?.toInt() ?? 0;
           uploaded += appliedN;
           pushed += fresh.length;
           cur = '${fresh.last['updated_at']}';
+          curId = '${fresh.last['sync_id']}';
           cursors[t] = cur;
           await _saveCursors(prefs, cursors);
           progress.value = SyncProgress(
@@ -6343,6 +6379,12 @@ class DeltaSync {
             rejected: rejectedCount,
           );
           if (fresh.length < kChunk) break;
+        }
+        if (t == 'products' && freshCount >= kChunk) productsPending = true;
+        } catch (e) {
+          // جدول واحد يفشل ما يوقفش باقي الجداول
+          logIt('MartIQ delta push $t failed: $e');
+          tableErrors[t] = friendlyError(e);
         }
       }
 
@@ -6371,7 +6413,11 @@ class DeltaSync {
           var i = 0;
           for (final raw in list) {
             if (raw is! Map) continue;
-            await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
+            try {
+              await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
+            } catch (e) {
+              logIt('MartIQ delta apply $table failed: $e');
+            }
             i++;
             downloaded++;
             if (i % 50 == 0) {
