@@ -6551,7 +6551,25 @@ class DeltaSync {
       }
 
       progress.value = SyncProgress(phase: 'done', done: 1, total: 1, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+      // جدول فشل في الرفع: ما نعلنش نجاح كاذب، والسبب يظهر للمستخدم
+      if (tableErrors.isNotEmpty) {
+        final firstKey = tableErrors.keys.first;
+        final firstMsg = tableErrors[firstKey]!;
+        await SyncService.rememberSyncError('push $firstKey', firstMsg);
+        final reason = syncErrorText(firstMsg);
+        progress.value = SyncProgress(
+            phase: 'failed',
+            done: 0,
+            total: 0,
+            uploaded: uploaded,
+            downloaded: downloaded,
+            rejected: rejectedCount,
+            error: reason);
+        return reason;
+      }
       lastResult.value = 'تمت المزامنة: رفع $uploaded · نزّل $downloaded${rejectedCount > 0 ? ' · مرفوض $rejectedCount' : ''}';
+      // أول نجاح بيمسح رسالة الفشل القديمة (كانت بتفضل للأبد)
+      await SyncService.clearError();
       SyncService.lastSuccessAt = DateTime.now();
       return null;
     } catch (e) {
@@ -6824,6 +6842,16 @@ class SyncService {
     while (running && DateTime.now().isBefore(end)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
+  }
+
+  /// مسح رسالة الخطأ: من الذاكرة ومن التخزين، وبيرجّع الواجهة تتحدث فورًا.
+  static Future<void> clearError() async {
+    lastErrorDetail = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(accountScopedKey('sync_last_error'));
+    } catch (_) {}
+    refreshTick.value++;
   }
 
   static Future<void> _rememberError(String where, Object e) async {
@@ -9985,6 +10013,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
           },
           child: const Text('انسخ التفاصيل'),
         ),
+        TextButton(
+          onPressed: () async {
+            await SyncService.clearError();
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (mounted) setState(() {});
+          },
+          child: const Text('إغلاق'),
+        ),
         FilledButton(onPressed: () async { Navigator.pop(ctx); final err = await SyncService.syncNow(); if (mounted) setState(() {}); if (err != null && mounted) _showSyncError(err); }, style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('إعادة المحاولة')),
       ],
     ));
@@ -10018,7 +10054,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   Future<void> _loadName() async {
     final prefs = await SharedPreferences.getInstance();
     SyncService.lastSyncLabel = prefs.getString(accountScopedKey('last_sync_label')) ?? '';
-    SyncService.lastErrorDetail = prefs.getString(accountScopedKey('sync_last_error')) ?? '';
+    // مفيش استرجاع لرسالة خطأ قديمة: الخطأ بيعيش في الجلسة اللي حصل فيها بس
+    SyncService.lastErrorDetail = '';
     shopNameInBar.value = prefs.getBool(accountScopedKey('show_shop_name')) ?? false;
     if (mounted) setState(() { shopName = prefs.getString(accountScopedKey('shop_name')) ?? 'MartIQ'; shopNameValue.value = shopName; });
     if (AccountStore.instance.signedIn) {
@@ -10338,7 +10375,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
             },
           ),
           if (SyncService.lastErrorDetail.isNotEmpty)
-            _sideCard(Icons.error_outline, 'آخر خطأ في المزامنة', () { Navigator.pop(context); _showSyncError(); }, tint: danger),
+            _sideCard(
+              Icons.error_outline,
+              'آخر خطأ في المزامنة',
+              () { Navigator.pop(context); _showSyncError(); },
+              tint: danger,
+              trailing: IconButton(
+                tooltip: 'إخفاء',
+                icon: Icon(Icons.close_rounded, size: 18, color: danger),
+                onPressed: () async {
+                  await SyncService.clearError();
+                  if (context.mounted) Navigator.pop(context);
+                },
+              ),
+            ),
           _sideCard(Icons.info_outline, 'حول التطبيق', () { Navigator.pop(context); _showAbout(); }, subtitle: appVersion),
           _sideCard(Icons.logout, 'تسجيل الخروج', () async { Navigator.pop(context); if (await _confirmSignOut()) { await widget.onSignOut?.call(); } }),
         ])),
@@ -11344,6 +11394,14 @@ class _ManagementPageState extends State<ManagementPage> {
             leading: Icon(Icons.error_outline, color: danger),
             title: Text('تفاصيل آخر خطأ في المزامنة', style: TextStyle(color: danger, fontSize: 13, fontWeight: FontWeight.w700)),
             subtitle: const Text('اضغط لعرض النص ونسخه', style: TextStyle(fontSize: 11)),
+            trailing: IconButton(
+              tooltip: 'إخفاء',
+              icon: Icon(Icons.close_rounded, size: 18, color: danger),
+              onPressed: () async {
+                await SyncService.clearError();
+                if (context.mounted) setState(() {});
+              },
+            ),
             onTap: () => showDialog<void>(context: context, builder: (ctx) => AlertDialog(backgroundColor: card, titleTextStyle: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.w800), contentTextStyle: TextStyle(color: navy, fontSize: 14, height: 1.6), 
               title: const Text('آخر خطأ في المزامنة'),
               content: Text('لم تكتمل المزامنة. بياناتك على الجهاز كما هي، وسنحاول مرة أخرى بشكل تلقائي. إن استمرت المشكلة، أرسل لنا التفاصيل بالزر أدناه.', style: TextStyle(fontSize: 13.5, height: 1.6)),
