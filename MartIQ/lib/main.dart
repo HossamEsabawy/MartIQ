@@ -12575,6 +12575,15 @@ class BackupSettingsPage extends StatelessWidget {
       const SizedBox(height: 12),
       Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        leading: Icon(Icons.cleaning_services_outlined, color: sage),
+        title: Text('تنظيف الأصناف القديمة', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5)),
+        subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text('حذف الأصناف اللي كودها مش ٤ أرقام مع حركات المخزون بتاعتها، بعد نسخة احتياطية', style: TextStyle(color: muted, fontSize: 11.5))),
+        trailing: Icon(Icons.chevron_left, color: muted),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OldCodesCleanupPage())),
+      )),
+      const SizedBox(height: 12),
+      Card(elevation: 0, color: card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         leading: Icon(Icons.cloud_upload_outlined, color: sage),
         title: Text('إعادة رفع كل البيانات للسحابة', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5)),
         subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text('يرفع كل ما على الجهاز من جديد — يفيد لو المزامنة قالت «رفع 0» والسحابة فاضية', style: TextStyle(color: muted, fontSize: 11.5))),
@@ -12642,7 +12651,17 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
 
   @override void initState() { super.initState(); _load(); }
 
+  /// الصفحة بتشتغل على ملف الحساب الحالي بس — مش على ملف حساب تاني مفتوح
+  bool get _dbBelongsHere {
+    final key = AccountStore.instance.sessionKey.trim().toLowerCase();
+    return key.isNotEmpty && ShopDb.instance.ownerKey == key;
+  }
+
   Future<void> _load() async {
+    if (!_dbBelongsHere) {
+      if (mounted) setState(() { loading = false; error = 'البيانات المعروضة مش بتاعة الحساب الحالي. سجّل الدخول من جديد.'; });
+      return;
+    }
     try {
       final c = await ShopDb.instance.oldCodeCounts();
       if (mounted) setState(() { products = c['products'] ?? 0; moves = c['moves'] ?? 0; loading = false; });
@@ -12654,6 +12673,10 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
 
   Future<void> _run() async {
     if (busy) return;
+    if (!_dbBelongsHere) {
+      setState(() => error = 'البيانات المعروضة مش بتاعة الحساب الحالي. سجّل الدخول من جديد.');
+      return;
+    }
     if (AccountStore.instance.inviteBlocked) {
       setState(() => error = 'انتهت صلاحية الكود — العملية متوقفة حتى تكتب كودًا جديدًا');
       return;
@@ -12678,6 +12701,13 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       if (!await file.exists() || await file.length() == 0) throw Exception('empty backup');
       backupFile = file;
       backupName = name;
+      // المشاركة قبل الحذف: النسخة تطلع بره التطبيق مش في مستنداته بس
+      try {
+        await Share.shareXFiles([XFile(file.path)],
+            text: 'نسخة احتياطية من بيانات MartIQ قبل تنظيف الأكواد القديمة');
+      } catch (e) {
+        logIt('MartIQ cleanup backup share: $e');
+      }
     } catch (e) {
       logIt('MartIQ cleanup backup: $e');
       if (mounted) setState(() { busy = false; error = 'تعذر عمل النسخة الاحتياطية، ولم يتم حذف أي شيء.'; });
