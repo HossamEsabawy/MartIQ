@@ -4212,11 +4212,15 @@ class ShopDb {
               // الصف الجاي من نسخة احتياطية لازم يتزامن: الملف بيتعمل من صفوف
               // متزامنة (dirty = 0)، فلو سبناه زي ما هو الطابور يبقى فاضي والرفع
               // ما يحصلش أبدًا والمزامنة تقول «تمت» والسيرفر فاضي.
-              if (kSyncTables.contains(table)) {
+              // كل صف في النسخة الاحتياطية لازم يترفع بعد الاستعادة: الثمانية بمسار
+              // دلتا (dirty + updated_at)، والكتالوج والباركود بمسارهم اللي بيقرا
+              // dirty = 1 بس. قبل كده كان الشرط على جداول دلتا لوحدها، فصفوف
+              // الباركود المستعادة كانت بتفضل dirty = 0 وعمرها ما تترفع.
+              if (kBackupTables.contains(table)) {
                 item['dirty'] = 1;
                 // نظام دلتا بيعتمد على updated_at مش على dirty: من غير الختم ده
                 // الصفوف المستعادة (بتواريخ قديمة) عمرها ما تترفع
-                item['updated_at'] = restoreStamp;
+                if (kSyncTables.contains(table)) item['updated_at'] = restoreStamp;
               }
               await txn.insert(table, item, conflictAlgorithm: ConflictAlgorithm.replace);
             }
