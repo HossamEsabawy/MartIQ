@@ -2258,6 +2258,32 @@ const Map<String, String> kSyncKeyColumn = {
 };
 
 /// محتوى الملاحظة بيتخزن نص JSON محليًا وبيتبعت للسيرفر كـ jsonb.
+/// ملفات الملاحظات المستوردة بتيجي بجذر نوعه «document»، ومحرّر التطبيق بيعرف
+/// الجذر «page» بس — أي نوع تاني بيتعرض كبلوك فاضي اسمه placeholder. بنوحّد
+/// الجذر لـpage قبل التحميل، وبنفك التغليف المزدوج لو المحتوى متشفر مرتين.
+Map<String, dynamic>? noteDocumentFromRaw(Object? raw) {
+  Object? decoded = raw;
+  for (var i = 0; i < 3; i++) {
+    if (decoded is String) {
+      final t = decoded.trim();
+      if (t.isEmpty) return null;
+      try {
+        decoded = jsonDecode(t);
+      } catch (_) {
+        return null;
+      }
+    } else {
+      break;
+    }
+  }
+  if (decoded is! Map) return null;
+  final inner = decoded['document'];
+  if (inner is! Map) return null;
+  final doc = Map<String, dynamic>.from(inner.map((k, v) => MapEntry('$k', v)));
+  if ('${doc['type'] ?? ''}' != 'page') doc['type'] = 'page';
+  return {'document': doc};
+}
+
 Object _decodeNoteContent(Object? raw) {
   if (raw is Map) return raw;
   final s = '${raw ?? ''}'.trim();
@@ -16489,9 +16515,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
 
   af.EditorState _buildState(String raw) {
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map && decoded['document'] is Map) {
-        return af.EditorState(document: af.Document.fromJson(Map<String, dynamic>.from(decoded)));
+      final doc = noteDocumentFromRaw(raw);
+      if (doc != null) {
+        return af.EditorState(document: af.Document.fromJson(doc));
       }
     } catch (e) {
       logIt('MartIQ note open: $e');

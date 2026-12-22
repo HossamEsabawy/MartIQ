@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:appflowy_editor/appflowy_editor.dart' as af;
 import 'package:martiq/main.dart';
 
 void main() {
@@ -109,6 +110,39 @@ void main() {
       expect(returnAmountOf(12, 40), 480);
       expect(returnAmountOf(3, 33.333333), 100);
       expect(round2(-(12 * (40 - 33.333333))), -80);
+    });
+  });
+
+  group('فتح الملاحظات المستوردة', () {
+    const raw = '{"document":{"type":"document","children":[{"type":"paragraph","data":{"delta":[{"insert":"مراجعة الجرد آخر الشهر"}]}}]}}';
+
+    test('جذر document بيتحول لـpage والنص بيفضل زي ما هو', () {
+      final doc = noteDocumentFromRaw(raw);
+      expect(doc, isNotNull);
+      expect(doc!['document']['type'], 'page');
+      final d = af.Document.fromJson(doc);
+      expect(d.root.type, 'page');
+      expect(d.root.children.length, 1);
+      expect(d.root.children.first.type, 'paragraph');
+      expect(d.root.children.first.delta?.toPlainText(), 'مراجعة الجرد آخر الشهر');
+    });
+
+    test('جذر page بيفضل زي ما هو', () {
+      final doc = noteDocumentFromRaw('{"document":{"type":"page","children":[]}}');
+      expect(doc!['document']['type'], 'page');
+    });
+
+    test('محتوى متغلف مرتين بيتفك', () {
+      final once = raw.replaceAll('"', '\\"');
+      final doc = noteDocumentFromRaw('"$once"');
+      expect(doc, isNotNull);
+      expect(af.Document.fromJson(doc!).root.children.length, 1);
+    });
+
+    test('محتوى تالف بيرجع null مش استثناء', () {
+      expect(noteDocumentFromRaw('not json'), isNull);
+      expect(noteDocumentFromRaw('{}'), isNull);
+      expect(noteDocumentFromRaw(''), isNull);
     });
   });
 }

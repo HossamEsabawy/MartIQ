@@ -10,9 +10,8 @@ final Map<String, BlockComponentBuilder> standardBlockComponentBuilderMap = {
   PageBlockKeys.type: PageBlockComponentBuilder(),
   ParagraphBlockKeys.type: ParagraphBlockComponentBuilder(
     configuration: standardBlockComponentConfiguration.copyWith(
-      placeholderText: (_) => PlatformExtension.isDesktopOrWeb
-          ? AppFlowyEditorL10n.current.slashPlaceHolder
-          : ' ',
+      // نص إرشادي عربي بدل الفراغ الإنجليزي
+      placeholderText: (_) => 'اكتب ملاحظتك…',
     ),
   ),
   TodoListBlockKeys.type: TodoListBlockComponentBuilder(

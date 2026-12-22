@@ -185,10 +185,10 @@ class BlockComponentRenderer extends BlockComponentRendererService {
   }
 
   Widget _buildPlaceHolderWidget(BlockComponentContext blockComponentContext) {
+    // بلوك من نوع مش معروف: بنعرض مكان فاضي بدون أي كلمة إنجليزية
     return SizedBox(
       key: blockComponentContext.node.key,
-      height: 30,
-      child: const Center(child: Text('placeholder')),
+      height: 8,
     );
   }
 }
