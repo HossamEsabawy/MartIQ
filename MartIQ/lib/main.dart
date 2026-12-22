@@ -5191,8 +5191,8 @@ class AccountStore {
       return;
     }
     logIt('MartIQ session: server says the session is gone');
-    // خروج صامت: من غير أي رسالة
-    sessionRevokedNotice = '';
+    // خروج برسالة واضحة بدل الخروج الصامت
+    sessionRevokedNotice = 'انتهت جلستك على الخادم. سجّل دخول تاني — بياناتك على الجهاز زي ما هي.';
     try { await signOut(); } catch (_) {}
   }
 
@@ -12502,15 +12502,21 @@ class _WipeDataPageState extends State<WipeDataPage> {
       logIt('MartIQ wipe cloud: $e');
       final msg = '$e';
       final missing = msg.contains('profiles_delete_my_data') || msg.contains('does not exist') || msg.contains('Could not find the function');
+      // الحذف ما اكتملش: نرجّع البيانات من السحابة على طول — يا كله يا مفيش حاجة
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(accountScopedKey('pending_full_pull'), true);
+      } catch (_) {}
       SyncService.paused = false;
+      unawaited(SyncService.syncNow());
       if (mounted) {
         setState(() {
           busy = false;
           error = missing
-            ? 'بيانات الجهاز اتمسحت، لكن الحذف من السحابة غير مفعل على الحساب بعد. اضغط «مزامنة الآن» بعد تنفيذ خطوة قاعدة البيانات.'
+            ? 'الحذف ما اكتملش (حذف السحابة غير مفعل على الحساب). جاري إرجاع بياناتك من السحابة، ومفيش حاجة اتمسحت نهائيًا.'
             : (msg == 'Exception: offline'
-                ? 'بيانات الجهاز اتمسحت. محتاج اتصال بالإنترنت لحذف نسخة السحابة — اضغط «مزامنة الآن» بعد ما النت يرجع.'
-                : 'بيانات الجهاز اتمسحت، وتعذر حذف السحابة. اضغط «مزامنة الآن» لإعادة المحاولة.');
+                ? 'محتاج اتصال بالإنترنت لحذف نسخة السحابة. جاري إرجاع بياناتك من السحابة، ومفيش حاجة اتمسحت نهائيًا.'
+                : 'تعذر حذف نسخة السحابة. جاري إرجاع بياناتك من السحابة، ومفيش حاجة اتمسحت نهائيًا.');
         });
       }
       return;
@@ -12530,9 +12536,12 @@ class _WipeDataPageState extends State<WipeDataPage> {
       logIt('MartIQ wipe cloud check: $e');
     }
     logIt('MartIQ wipe cloud leftover: ${cloudLeft.join(",")}');
-    // ٤) ابدأ مزامنة نضيفة من غير أي طابور قديم
+    // ٤) خلص الحذف: خروج واضح برسالة، مش انهيار ولا شاشة فاضية
     SyncService.paused = false;
     if (mounted) setState(() { _step = _total; _stepLabel = 'اكتمل الحذف'; busy = false; done = true; cloudNote = cloudLeft.isEmpty ? null : cloudLeft; });
+    AccountStore.instance.sessionRevokedNotice = 'اتمسحت بيانات المحل من الجهاز ومن السحابة. سجّل دخول تاني عشان تبدأ من جديد.';
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    try { await AccountStore.instance.signOut(); } catch (e) { logIt('MartIQ wipe signOut: $e'); }
   }
 
   Widget _bullet(String t) => Padding(
