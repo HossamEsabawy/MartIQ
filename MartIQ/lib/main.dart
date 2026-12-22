@@ -9544,27 +9544,35 @@ class _PushedPageState extends State<_PushedPage> {
 }
 
 /// زرار الحاسبة العائم: نفس الشكل والمكان والظل في كل الشاشات.
-Widget calcFabButton(VoidCallback onTap, {bool? forceLight}) => Tooltip(
-  message: 'الحاسبة',
-  child: GestureDetector(
-    onTap: onTap,
-    child: Container(
-      width: kCalcFabSize, height: kCalcFabSize,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        // الوضع العادي: حد رفيع شبه ظل عشان حدود الأيقونة تبان على الخلفية الفاتحة.
-        // الوضع المظلم: نفس الظل بالظبط، اللون بس أبيض بشفافية قليلة عشان يبان ظل مش حلقة.
-        boxShadow: (forceLight ?? (activePalette.value != darkPalette)) == false
-            ? const [BoxShadow(color: Color(0x1FFFFFFF), blurRadius: 6, spreadRadius: 1.5, offset: Offset.zero)]
-            : const [BoxShadow(color: Color(0x141F3449), blurRadius: 1.5, spreadRadius: 0, offset: Offset.zero)],
+/// الأيقونة أيقونة Material نفسها (calculate) مش صورة، وبتتبدل فورًا مع الوضع:
+/// نهاري = أيقونة بيضاء على دايرة كحلي، ليلي = أيقونة سودة على دايرة فاتحة.
+Widget calcFabButton(VoidCallback onTap, {bool? forceLight}) => ValueListenableBuilder<Palette>(
+  valueListenable: activePalette,
+  builder: (_, palette, __) {
+    final light = forceLight ?? (palette != darkPalette);
+    // أيقونة واحدة (calculate) بألوان الثيم نفسها: في النهاري دايرة سطح بيضاء
+    // وأيقونة بلون النص الأساسي، وفي الليلي دايرة العلامة الغامقة وأيقونة بلون النص الفاتح.
+    final fill = light ? palette.surface : palette.brand;
+    final ink = palette.ink;
+    return Tooltip(
+      message: 'الحاسبة',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: kCalcFabSize, height: kCalcFabSize,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: fill,
+            border: light ? Border.all(color: palette.line, width: 1) : null,
+            boxShadow: light
+                ? const [BoxShadow(color: Color(0x1F1F3449), blurRadius: 10, spreadRadius: 1, offset: Offset(0, 2))]
+                : const [BoxShadow(color: Color(0x33000000), blurRadius: 10, spreadRadius: 1, offset: Offset(0, 2))],
+          ),
+          child: Icon(Icons.calculate, size: kCalcFabIconSize, color: ink),
+        ),
       ),
-      child: Image.asset(
-        // الوضع العادي: الأيقونة الجديدة. الوضع المظلم: الأيقونة القديمة زي ما هي
-        (forceLight ?? (activePalette.value != darkPalette)) ? kCalculatorIconAssetLight : kCalculatorIconAsset,
-        width: kCalcFabSize, height: kCalcFabSize, fit: BoxFit.contain,
-      ),
-    ),
-  ),
+    );
+  },
 );
 
 /// نافذة الحاسبة العائمة: نفس ستايل «حول التطبيق»، الهيدر بيتسحب، والسحب محدود بحدود الشاشة.
@@ -9938,6 +9946,8 @@ const double kFabClear = 92;
 /// أيقونة زرار الحاسبة العائم — أيقونة المستخدم زي ما هي، من غير أي تعديل.
 /// قطر زرار الحاسبة العائم. كبّرناه عشان يبان.
 const double kCalcFabSize = 68;
+/// مقاس أيقونة الحاسبة داخل الزرار (نفس نسبة باقي أزرار التطبيق).
+const double kCalcFabIconSize = 34;
 
 const String kCalculatorIconAsset = 'assets/calc_fab_navy.png';
 /// أيقونة زر الحاسبة في الوضع العادي بس.
