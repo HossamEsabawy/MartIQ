@@ -255,6 +255,17 @@ Widget brandWordmark({double size = 22, FontWeight weight = FontWeight.w900, Tex
 
 final money = NumberFormat('#,##0.##', 'en');
 
+/// نص الخطأ اللي رجّعه السيرفر (لو موجود) — بنعرضه للمستخدم بدل رسالة عامة.
+/// مثال: «محاولات كثيرة. حاول تاني بعد ١٥ دقيقة.» من حد المحاولات (MQS09).
+String serverMessageOf(Object e) {
+  final raw = '$e';
+  final m = RegExp(r'message:\s*(.+?),\s*(code|details|hint):').firstMatch(raw);
+  final text = (m?.group(1) ?? '').trim();
+  // رسائل الشبكة/الجلسة مش رسالة سيرفر مفهومة: بنسيبها للرسالة العامة
+  if (text.isEmpty || text.contains('SocketException') || text.toLowerCase().contains('exception:')) return '';
+  return text;
+}
+
 /// مصير الجلسة بعد أي خطأ شكله «انتهت الجلسة».
 /// القاعدة: فشل الشبكة مش جلسة منتهية. وبنحاول نجدد التوكن مرة قبل أي خروج،
 /// لأن التوكن بيخلص بعد ١٥ دقيقة والتجديد التلقائي بيقف والتطبيق في الخلفية.
@@ -12700,11 +12711,16 @@ class _WipeDataPageState extends State<WipeDataPage> {
     } catch (e) {
       logIt('MartIQ wipe password check: $e');
       if (mounted) {
+        final raw = '$e';
+        final srv = serverMessageOf(e);
         setState(() {
           busy = false;
-          error = '$e'.contains('no session')
+          // رسالة السيرفر بتتعرض زي ما هي (مثلاً حد المحاولات) بدل «كلمة المرور غير صحيحة» دايمًا
+          error = raw.contains('no session')
             ? 'يجب أن تكون مسجلًا للدخول عبر الإنترنت لتأكيد كلمة المرور. لم يُحذف شيء.'
-            : 'كلمة المرور غير صحيحة، ولم يحذف شيء.';
+            : srv.isNotEmpty
+                ? '$srv لم يُحذف شيء.'
+                : 'كلمة المرور غير صحيحة، ولم يحذف شيء.';
         });
       }
       return;
