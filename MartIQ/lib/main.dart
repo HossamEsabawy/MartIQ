@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show kReleaseMode, kDebugMode, compute;
+import 'package:flutter/foundation.dart' show kReleaseMode, kDebugMode, compute, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
@@ -3025,7 +3025,7 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 12,
+  Future<Database> _openDb(String path) => openDatabase(path, version: 13,
     onCreate: (d, v) => createMartiqSchema(d),
     onUpgrade: (d, old, current) async {
       if (old < 2) {
@@ -3044,6 +3044,15 @@ class ShopDb {
           await prefs.remove(accountScopedKey('delta_cursors'));
           await prefs.remove(accountScopedKey('delta_initialized'));
           await prefs.remove(accountScopedKey('last_pull'));
+        } catch (_) {}
+      }
+      if (old < 13) {
+        // الملاحظات كانت بتفشل في التطبيق (محتواها jsonb مش نص)، فمحليًا محتواها فاضي.
+        // سحب كامل مرة واحدة بيعيد كتابة المحتوى الصح من السيرفر.
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove(accountScopedKey('delta_cursors'));
+          await prefs.remove(accountScopedKey('delta_initialized'));
         } catch (_) {}
       }
     });
@@ -6469,6 +6478,9 @@ class DeltaSync {
   Object? _local(Object? v) {
     if (v == null) return null;
     if (v is bool) return v ? 1 : 0;
+    // محتوى الملاحظات جاي من السيرفر jsonb (Map/List): العمود المحلي نص،
+    // ولو رجعناه Map قاعدة البيانات بترفض الصف كله وده كان بيوقف تطبيق الملاحظات.
+    if (v is Map || v is List) return jsonEncode(v);
     return v;
   }
 
@@ -6501,6 +6513,113 @@ class DeltaSync {
       }
     }
   }
+
+  /// تطبيق صفحة صفوف مرة واحدة: قراءة الموجود في الجدول مرة واحدة،
+  /// وبعدها دفعة واحدة جوه ترانزاكشن. نفس قواعد _applyRow بالحرف:
+  /// الصف المعدّل محليًا بيكسب، والأحدث من السيرفر بيفوز. بيرجع عدد الصفوف اللي فشلت.
+  Future<int> _applyPage(ShopDb db, String table, List<Map<String, dynamic>> rows, Set<String> cols) async {
+    if (rows.isEmpty) return 0;
+    final existing = <String, Map<String, Object?>>{};
+    final probeCols = ['sync_id', 'dirty', 'updated_at', if (table == 'notes') 'content'];
+    for (final r in await db.db.query(table, columns: probeCols)) {
+      final sid = r['sync_id'];
+      if (sid != null) existing['$sid'] = r;
+    }
+    final inserts = <Map<String, Object?>>[];
+    final updates = <String, Map<String, Object?>>{};
+    for (final r in rows) {
+      final id = '${r['id']}';
+      if (id.isEmpty || id == 'null') continue;
+      final values = <String, Object?>{};
+      for (final e in r.entries) {
+        if (e.key == 'id') continue;
+        if (cols.contains(e.key)) values[e.key] = _local(e.value);
+      }
+      values['sync_id'] = id;
+      final cur = existing[id];
+      if (cur == null) {
+        values['dirty'] = 0;
+        inserts.add(values);
+        continue;
+      }
+      if ((cur['dirty'] as int? ?? 0) == 1) continue;
+      // ملاحظة محلية محتواها فاضي (من نسخة كانت بتفشل في تطبيق jsonb): السيرفر يكسب
+      // حتى لو وقته أقدم، عشان المحرر يفتح بالكتابة اللي على السيرفر.
+      final emptyNote = table == 'notes' &&
+          '${cur['content'] ?? ''}'.trim().replaceAll('{}', '').isEmpty &&
+          '${r['content'] ?? ''}'.trim().isNotEmpty &&
+          '${r['content'] ?? ''}'.trim() != '{}';
+      if (emptyNote || _ts(r['updated_at']).isAfter(_ts(cur['updated_at']))) {
+        values['dirty'] = 0;
+        updates[id] = values;
+      }
+    }
+    if (inserts.isEmpty && updates.isEmpty) return 0;
+    // أي صف نزل من السيرفر معناه إنه موجود هناك: سطر الرفض القديم بتاعه بيتشال،
+    // عشان قايمة «السطور المرفوضة» ما تفضلش مليانة برفض رجع صدى قديم.
+    final arrived = <String>[
+      ...inserts.map((v) => '${v['sync_id']}'),
+      ...updates.keys,
+    ];
+    Future<void> clearRejects() async {
+      for (var i = 0; i < arrived.length; i += 400) {
+        final part = arrived.sublist(i, (i + 400).clamp(0, arrived.length));
+        if (part.isEmpty) continue;
+        try {
+          final marks = List.filled(part.length, '?').join(',');
+          await db.db.delete('sync_rejects', where: 'sync_id IN ($marks)', whereArgs: part);
+        } catch (e) {
+          logIt('MartIQ delta clear rejects $table: $e');
+        }
+      }
+    }
+    try {
+      await db.db.transaction((txn) async {
+        final b = txn.batch();
+        for (final v in inserts) {
+          b.insert(table, v, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        updates.forEach((id, v) {
+          b.update(table, v, where: 'sync_id = ?', whereArgs: [id]);
+        });
+        await b.commit(noResult: true);
+      });
+      await clearRejects();
+      return 0;
+    } catch (e) {
+      // صف واحد ابن حرام بيفشل الدفعة كلها: نرجع لصف صف عشان نعرف مين المشكلة
+      logIt('MartIQ delta batch apply $table failed, falling back to row by row: $e');
+      var bad = 0;
+      for (final v in inserts) {
+        try {
+          await db.db.insert(table, v, conflictAlgorithm: ConflictAlgorithm.replace);
+        } catch (e2) {
+          bad++;
+          logIt('MartIQ delta apply $table failed: $e2');
+        }
+      }
+      for (final e2 in updates.entries) {
+        try {
+          await db.db.update(table, e2.value, where: 'sync_id = ?', whereArgs: [e2.key]);
+        } catch (e3) {
+          bad++;
+          logIt('MartIQ delta apply $table failed: $e3');
+        }
+      }
+      await clearRejects();
+      return bad;
+    }
+  }
+
+  /// للتستات بس: نفس اللي بيحصل بعد السحب — صفحة صفوف جاية من السيرفر.
+  @visibleForTesting
+  Future<int> applyPageForTest(ShopDb db, String table, List<Map<String, dynamic>> rows) async =>
+      _applyPage(db, table, rows, await _columns(db, table));
+
+  /// للتستات بس: تطبيق صف واحد بالطريقة القديمة (صف صف) للمقارنة.
+  @visibleForTesting
+  Future<void> applyRowForTest(ShopDb db, String table, Map<String, dynamic> row) async =>
+      _applyRow(db, table, row, await _columns(db, table));
 
   Future<Set<String>> _columns(ShopDb db, String table) async {
     final rows = await db.db.rawQuery('PRAGMA table_info($table)');
@@ -6546,7 +6665,8 @@ class DeltaSync {
       var toPush = 0;
       for (final t in tables) {
         final cur = cursors[t] ?? kEpoch;
-        final rows = await db.db.rawQuery('SELECT COUNT(*) AS c FROM $t WHERE updated_at >= ?', [cur]);
+        // الرفع للصفوف المعدّلة محليًا بس: الصفوف اللي جاية من السحب dirty = 0 وعمرها ما تترفع تاني
+        final rows = await db.db.rawQuery('SELECT COUNT(*) AS c FROM $t WHERE dirty = 1 AND updated_at >= ?', [cur]);
         final n = ((rows.first['c'] as num?) ?? 0).toInt();
         pushCounts[t] = n;
         toPush += n;
@@ -6593,7 +6713,7 @@ class DeltaSync {
         final seen = <String>{};
         while (true) {
           final rows = await db.db.rawQuery(
-            'SELECT * FROM $t WHERE (updated_at > ?) OR (updated_at = ? AND sync_id > ?) ORDER BY updated_at ASC, sync_id ASC LIMIT ?',
+            'SELECT * FROM $t WHERE dirty = 1 AND ((updated_at > ?) OR (updated_at = ? AND sync_id > ?)) ORDER BY updated_at ASC, sync_id ASC LIMIT ?',
             [cur, cur, curId, kChunk],
           );
           final fresh = rows.where((r) => !seen.contains('${r['sync_id']}')).toList();
@@ -6670,6 +6790,27 @@ class DeltaSync {
             rejectedCount++;
             await db.recordReject(table: t, row: {'sync_id': '${e['id']}', 'code': ''}, serverCode: '${e['code']}', message: msg);
           }
+          // الصفوف اللي السيرفر استلمها: dirty = 0 عشان ما تترفعش تاني في أي مزامنة جاية.
+          // المرفوض والمؤجل واللي اتعمل له معرّف جديد بيفضل dirty = 1 زي ما هو.
+          final keepDirty = <String>{};
+          for (final e in rej) {
+            if (e is Map) keepDirty.add('${e['id']}');
+          }
+          for (final f in foreign) {
+            if (f is Map) keepDirty.add('${f['id']}');
+          }
+          final pushedClean = fresh
+              .map((r) => '${r['sync_id']}')
+              .where((id) => id.isNotEmpty && !keepDirty.contains(id))
+              .toList();
+          if (pushedClean.isNotEmpty) {
+            try {
+              final marks = List.filled(pushedClean.length, '?').join(',');
+              await db.db.rawUpdate('UPDATE $t SET dirty = 0 WHERE sync_id IN ($marks)', pushedClean);
+            } catch (e) {
+              logIt('MartIQ delta clear dirty $t: $e');
+            }
+          }
           final appliedN = (m['applied'] as num?)?.toInt() ?? 0;
           uploaded += appliedN;
           pushed += fresh.length;
@@ -6723,35 +6864,43 @@ class DeltaSync {
         for (final entry in changes.entries) {
           final table = '${entry.key}';
           final list = (entry.value as List?) ?? const [];
+          // جداول مش في نظام delta (زي source_products اللي بيتزامن بمساره القديم)
+          // مالهاش أعمدة مزامنة محليًا. تطبيقها هنا كان بيرمي استثناء كل مزامنة،
+          // والاستثناء ده كان بيصفّر المؤشرات فيعمل رفع كامل من جديد كل مرة.
+          if (!tables.contains(table)) {
+            rowsThisPage += list.length;
+            continue;
+          }
           final cols = await _columns(db, table);
-          var i = 0;
+          // صف رفعناه إحنا في نفس الدورة — رجع صدى، يتخطى بالمعرّف.
+          // (السيرفر بيحط updated_at = now() في sync_stamp، فمقارنة الوقت مش بتنفع)
+          final incoming = <Map<String, dynamic>>[];
           for (final raw in list) {
             if (raw is! Map) continue;
-            try {
-              final rid = '${raw['id']}';
-              // صف رفعناه إحنا في نفس الدورة — رجع صدى، يتخطى بالمعرّف.
-              // (السيرفر بيحط updated_at = now() في sync_stamp، فمقارنة الوقت مش بتنفع)
-              if (pushedIds[table]?.containsKey(rid) ?? false) {
-                i++;
-                continue;
-              }
-              await _applyRow(db, table, Map<String, dynamic>.from(raw), cols);
-            } catch (e) {
-              if (SyncService.isDatabaseClosed(e)) {
-                logIt('MartIQ delta apply $table: local db closed, stopping quietly');
-                SyncService.cancelRequested = true;
-                break;
-              }
-              // صف ما اتطبقش: لازم السحب يتكرر من الأول، وإلا المؤشر بيعديه وبيضيع خالص
-              logIt('MartIQ delta apply $table failed: $e');
+            final rid = '${raw['id']}';
+            if (pushedIds[table]?.containsKey(rid) ?? false) continue;
+            incoming.add(Map<String, dynamic>.from(raw));
+          }
+          try {
+            // الصفحة كلها بتتطبق بدفعة واحدة جوه ترانزاكشن — بدل صف صف
+            final bad = await _applyPage(db, table, incoming, cols);
+            downloaded += incoming.length;
+            if (bad > 0) {
+              // صفوف ما اتطبقتش: لازم السحب يتكرر من الأول، وإلا المؤشر بيعديها وبتضيع خالص
               applyFailed = true;
-              applyErrors++;
+              applyErrors += bad;
             }
-            i++;
-            downloaded++;
-            if (i % 50 == 0) {
-              progress.value = SyncProgress(phase: 'applying', done: downloaded, total: downloaded, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+            progress.value = SyncProgress(phase: 'applying', done: downloaded, total: downloaded, uploaded: uploaded, downloaded: downloaded, rejected: rejectedCount);
+          } catch (e) {
+            if (SyncService.isDatabaseClosed(e)) {
+              logIt('MartIQ delta apply $table: local db closed, stopping quietly');
+              SyncService.cancelRequested = true;
+              break;
             }
+            logIt('MartIQ delta apply $table failed: $e');
+            applyFailed = true;
+            applyErrors += incoming.length;
+            downloaded += incoming.length;
           }
           rowsThisPage += list.length;
         }
@@ -6851,6 +7000,16 @@ class DeltaSync {
   }
 
   /// جسم الصف اللي بيتبعت للسيرفر
+  /// نوع حركة المخزون اللي بيتبعت للسيرفر. لازم يبقى واحد من
+  /// purchase/return_sale/return_purchase/adjust، وإلا السيرفر يرفض الصف.
+  static String _moveKind(Map<String, Object?> r) {
+    final t = '${r['type'] ?? ''}'.trim();
+    if (t.isNotEmpty) return t;
+    final k = '${r['kind'] ?? ''}'.trim();
+    if (k.isNotEmpty) return k;
+    return numOf(r['qty']) > 0 ? 'purchase' : 'return_purchase';
+  }
+
   Map<String, dynamic> _pushPayload(String table, Map<String, Object?> r, String userId, String devId, String devTag) {
     final p = <String, dynamic>{
       'id': '${r['sync_id']}',
@@ -6873,7 +7032,10 @@ class DeltaSync {
         'qty': numOf(r['qty']),
         'unit_cost': numOf(r['unit_cost']),
         'total_cost': round2(numOf(r['total_cost'])),
-        'kind': '${r['type'] ?? ''}'.trim().isEmpty ? (numOf(r['qty']) > 0 ? 'purchase' : '') : '${r['type']}',
+        // الصفوف اللي جاية من السحب مالهاش عمود type محلي (السيرفر بيستخدم kind)،
+        // فلو أخدنا من type بس كان الـkind بيطلع فاضي للكميات السالبة والسيرفر
+        // بيرفضها بـcheck_violation. الترتيب: type المحلي، وبعده kind اللي نزل من السيرفر.
+        'kind': _moveKind(r),
         'restored': (r['restored'] as int? ?? 0) == 1,
       });
       p['device_id'] = devId;
@@ -6926,11 +7088,23 @@ class DeltaSync {
       final due = '${r['due_date'] ?? ''}'.trim();
       if (due.isNotEmpty) p['due_date'] = due;
     } else if (table == 'notes') {
+      // المحتوى لازم يكون JSON صالح. لو التخزين المحلي قديم/بايت، بنبعت {} بدل ما
+      // الاستثناء يطبع نص الملاحظة في رسالة الخطأ ويمنع رفع الملاحظات كلها.
+      Object content = const <String, dynamic>{};
+      final rawContent = '${r['content'] ?? ''}'.trim();
+      if (rawContent.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawContent);
+          if (decoded is Map || decoded is List) content = decoded;
+        } catch (_) {
+          logIt('MartIQ push notes: content is not valid JSON, sending empty document');
+        }
+      }
       p.addAll({
         'note_key': '${r['note_key']}',
         'title': '${r['title'] ?? ''}',
         'plain_text': '${r['plain_text'] ?? ''}',
-        'content': jsonDecode('${r['content'] ?? '{}'}'),
+        'content': content,
       });
     }
     return p;
