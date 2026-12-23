@@ -263,6 +263,9 @@ String serverMessageOf(Object e) {
   final text = (m?.group(1) ?? '').trim();
   // رسائل الشبكة/الجلسة مش رسالة سيرفر مفهومة: بنسيبها للرسالة العامة
   if (text.isEmpty || text.contains('SocketException') || text.toLowerCase().contains('exception:')) return '';
+  // رسالة السيرفر بتوصل للمستخدم لو عربية مفهومة بس — مفيش إنجليزي ولا أسماء جداول
+  if (!RegExp(r'[\u0600-\u06FF]').hasMatch(text)) return '';
+  if (RegExp(r'[A-Za-z]{3,}').hasMatch(text)) return '';
   return text;
 }
 
@@ -2001,12 +2004,13 @@ String syncErrorText(Object e) {
   } else {
     head = 'رفض الخادم طلب المزامنة';
   }
-  if (tech.isEmpty) return head;
-  // لو النص نفسه عربي مفهوم، اعرضه زي ما هو من غير عنوان عام فوقه
-  if (RegExp(r'[\u0600-\u06FF]').hasMatch(tech) && !low.contains('postgrest')) {
-    return tech;
-  }
-  return '$head\n$tech';
+  // المستخدم بيشوف كلام عربي مفهوم بس. التفاصيل التقنية بتتسجل في اللوج الداخلي
+  // (logIt وrememberSyncError) وعمرها ما بتوصل للشاشة.
+  final arabic = RegExp(r'[\u0600-\u06FF][\u0600-\u06FF\s،.:!؟0-9%()\-]{4,}').firstMatch(tech)?.group(0)?.trim() ?? '';
+  final leak = RegExp(r'exception|postgrest|pgrst|sql|select |insert |update |delete |socket|client|host|port|http|url|os error|errno|\$',
+      caseSensitive: false);
+  if (arabic.isNotEmpty && !leak.hasMatch(arabic)) return arabic;
+  return head;
 }
 
 /// نص خطأ إداري: بنعرض سبب السيرفر لو فيه كلام مفهوم، وإلا الرسالة العامة.
@@ -2022,8 +2026,6 @@ String adminErrorText(Object e, String fallback) {
   // بنشيل أي أثر تقني حوالين النص
   final ar = RegExp(r'[\u0600-\u06FF][\u0600-\u06FF\s،.:!؟0-9%()\-]{3,}').firstMatch(server)?.group(0)?.trim();
   if (ar != null && ar.isNotEmpty) return ar;
-  final code = RegExp(r'MQS\d{2}|PGRST\d{3}|\b4\d\d\b').firstMatch(raw)?.group(0);
-  if (code != null) return '$fallback ($code)';
   return fallback;
 }
 
@@ -6965,10 +6967,11 @@ class DeltaSync {
           break;
         }
         pages++;
-        final res = await client.rpc('sync_pull', params: {
+        // إعادة محاولة مع تباعد على أخطاء الشبكة: reset/مهلة/انقطاع
+        final res = await SyncService.withRetry(() => client.rpc('sync_pull', params: {
           'p_cursors': cursors.map((k, v) => MapEntry(k, _cursorPayload(v))),
           'p_max': kPage,
-        }).timeout(const Duration(seconds: 90));
+        }).timeout(const Duration(seconds: 90)));
         final m = (res is Map) ? Map<String, dynamic>.from(res) : <String, dynamic>{};
         final changes = (m['changes'] as Map?) ?? const {};
         final newCursors = (m['cursors'] as Map?) ?? const {};

@@ -204,7 +204,7 @@ void main() {
     activePalette.value = lightPalette;
     await tester.binding.setSurfaceSize(const Size(360, 520));
     tester.view.devicePixelRatio = 1.0;
-    final now = DateTime.now().toIso8601String();
+    const now = '2026-12-20T10:00:00Z';
     Map<String, Object?> sale(String order, String code, String name, double qty, double price, double cost) => {
       'code': code, 'product_name': name, 'qty': qty, 'unit_price': price, 'unit_cost': cost,
       'order_no': order, 'created_at': now, 'deleted': 0, 'rejected': 0,

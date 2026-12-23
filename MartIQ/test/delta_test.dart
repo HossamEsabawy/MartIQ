@@ -73,11 +73,28 @@ void main() {
   });
 
   group('سبب فشل المزامنة', () {
-    test('بيظهر كود الخادم ورسالته مش رسالة عامة', () {
+    test('المستخدم بيشوف عربي بس — مفيش كود ولا إنجليزي', () {
       final t = syncErrorText('PostgrestException(message: invalid input syntax, code: 22P02)');
-      expect(t, contains('22P02'));
-      expect(t, contains('invalid input syntax'));
-      expect(t, isNot('حدثت مشكلة، حاول مرة أخرى'));
+      expect(t, isNot(contains('22P02')));
+      expect(t, isNot(contains('Postgrest')));
+      expect(t, isNot(contains('invalid input syntax')));
+      expect(RegExp(r'[A-Za-z]{3,}').hasMatch(t), isFalse);
+      expect(t.trim().isNotEmpty, isTrue);
+    });
+
+    test('رسالة سيرفر عربية مفهومة بتوصل زي ما هي', () {
+      final t = syncErrorText('PostgrestException(message: الصنف «1001» غير موجود في المخزون، ولا يمكن احتسابه, code: MQS01)');
+      expect(t, contains('الصنف'));
+      expect(t, isNot(contains('MQS01')));
+      expect(t, isNot(contains('Postgrest')));
+    });
+
+    test('خطأ الشبكة بيطلع رسالة عربية من غير تفاصيل تقنية', () {
+      final t = syncErrorText('ClientException with SocketException: Connection reset by peer (OS Error: Connection reset by peer, errno = 104), address = ivjhfwuczxpcehmlxjle.supabase.co, port = 43428, uri=https://ivjhfwuczxpcehmlxjle.supabase.co/rest/v1/rpc/sync_pull');
+      expect(t, contains('الاتصال'));
+      expect(t, isNot(contains('supabase')));
+      expect(t, isNot(contains('43428')));
+      expect(t, isNot(contains('ClientException')));
     });
 
     test('انقطاع الشبكة ليه سبب مفهوم', () {
