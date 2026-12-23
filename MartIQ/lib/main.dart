@@ -14573,6 +14573,13 @@ class _InventoryPageState extends State<InventoryPage> {
     if (n != _saleItemName) setState(() => _saleItemName = n);
   }
 
+  /// أول ما يدوس على خانة الكمية: الرقم القديم بيتحدد كله، فأي كتابة تبدله مش تتحط جنبه.
+  void _selectAllQty() {
+    final t = saleQty.text;
+    if (t.isEmpty) return;
+    saleQty.selection = TextSelection(baseOffset: 0, extentOffset: t.length);
+  }
+
   /// السعر بيتحدد من المخزون: بيتعرض في الخانة ومقفول، ومفيش تعديل سعر من شاشة البيع.
   /// الخانة بتعرض الإجمالي = سعر بيع الصنف × الكمية، وبتتحدث مع أي تغيير في الكمية.
   Future<void> _lockSalePrice(String code) async {
@@ -14595,7 +14602,7 @@ class _InventoryPageState extends State<InventoryPage> {
     // أول ما يتحدد منتج: الكمية تتعبى ١ تلقائي (لو الخانة فاضية)
     if (saleQty.text.trim().isEmpty) saleQty.text = '1';
     final total = saleTotalOf(unit, saleQty.text);
-    final label = 'السعر : ${money.format(total)} $curSym';
+    final label = '${money.format(total)} $curSym';
     if (label == salePrice.text) return;
     setState(() { _lockedPrice = money.format(total); salePrice.text = label; });
   }
@@ -14984,10 +14991,11 @@ class _InventoryPageState extends State<InventoryPage> {
   );
 
   /// خانة في كارت البيع/المرتجع: نفس شكل الصورة اللي بعتها المستخدم.
-  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, String? errorText, ValueChanged<String>? onChanged, VoidCallback? onScan, bool readOnly = false, String? prefixText}) => TextField(
+  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, String? errorText, ValueChanged<String>? onChanged, VoidCallback? onScan, bool readOnly = false, String? prefixText, VoidCallback? onTap}) => TextField(
     controller: c,
     readOnly: readOnly,
     canRequestFocus: !readOnly,
+    onTap: onTap,
     onChanged: onChanged,
     style: const TextStyle(fontSize: 13.5),
     keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : (max4 ? TextInputType.number : TextInputType.text),
@@ -15019,10 +15027,16 @@ class _InventoryPageState extends State<InventoryPage> {
     const SizedBox(height: 10),
     _cardField(saleName, 'اسم الصنف', icon: Icons.inventory_2_outlined, onChanged: _onSaleNameChanged),
     const SizedBox(height: 10),
-    Row(children: [
-      Expanded(child: _cardField(saleQty, 'الكمية', number: true, prefixText: _lockedPrice.isEmpty ? null : 'الكمية : ', onChanged: (_) => unawaited(_lockSalePrice(saleCode.text)))),
+    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_lockedPrice.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 5, right: 2), child: Text('الكمية :', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: muted))),
+        _cardField(saleQty, 'الكمية', number: true, onTap: _selectAllQty, onChanged: (_) => unawaited(_lockSalePrice(saleCode.text))),
+      ])),
       const SizedBox(width: 10),
-      Expanded(child: _cardField(salePrice, 'السعر', readOnly: true)),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (salePrice.text.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 5, right: 2), child: Text('السعر :', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: muted))),
+        _cardField(salePrice, 'السعر', readOnly: true),
+      ])),
     ]),
     const SizedBox(height: 14),
     SizedBox(height: 48, child: FilledButton(
