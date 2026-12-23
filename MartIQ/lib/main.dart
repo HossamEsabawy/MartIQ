@@ -14595,7 +14595,7 @@ class _InventoryPageState extends State<InventoryPage> {
     // أول ما يتحدد منتج: الكمية تتعبى ١ تلقائي (لو الخانة فاضية)
     if (saleQty.text.trim().isEmpty) saleQty.text = '1';
     final total = saleTotalOf(unit, saleQty.text);
-    final label = 'السعر : ${money.format(total)}';
+    final label = 'السعر : ${money.format(total)} $curSym';
     if (label == salePrice.text) return;
     setState(() { _lockedPrice = money.format(total); salePrice.text = label; });
   }
