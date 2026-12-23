@@ -14459,7 +14459,7 @@ class _InventoryPageState extends State<InventoryPage> {
   List<Map<String,Object?>> rows = [];
   List<Map<String,Object?>> dashboardSales = [];
   bool showMoreCharts = false;
-  final code = TextEditingController(), name = TextEditingController(), qty = TextEditingController(), cost = TextEditingController(), price = TextEditingController(), searchCode = TextEditingController(), searchName = TextEditingController(), saleCode = TextEditingController(), saleName = TextEditingController(), saleQty = TextEditingController(text: '1'), salePrice = TextEditingController();
+  final code = TextEditingController(), name = TextEditingController(), qty = TextEditingController(), cost = TextEditingController(), price = TextEditingController(), searchCode = TextEditingController(), searchName = TextEditingController(), saleCode = TextEditingController(), saleName = TextEditingController(), saleQty = TextEditingController(), salePrice = TextEditingController();
   final _nodes = <FocusNode>[FocusNode(), FocusNode(), FocusNode(), FocusNode(), FocusNode()];
   int focusIdx = -1;
   List<Map<String, Object?>> salesRows = [];
@@ -14592,6 +14592,8 @@ class _InventoryPageState extends State<InventoryPage> {
       return;
     }
     final unit = numOf(hit['sale_price']);
+    // أول ما يتحدد منتج: الكمية تتعبى ١ تلقائي (لو الخانة فاضية)
+    if (saleQty.text.trim().isEmpty) saleQty.text = '1';
     final total = saleTotalOf(unit, saleQty.text);
     final label = 'السعر : ${money.format(total)}';
     if (label == salePrice.text) return;
@@ -14811,7 +14813,7 @@ class _InventoryPageState extends State<InventoryPage> {
       for (final r in rows) { if ('${r['code']}' == target) { targetRow = r; break; } }
       if (numOf(targetRow?['sale_price']) <= 0) throw Exception('الصنف ملوش سعر بيع. عدّل السعر من المخزون الأول');
       await ShopDb.instance.recordSale(target, q);
-      saleCode.clear(); saleQty.text = '1'; salePrice.clear(); _lockedPrice = '';
+      saleCode.clear(); saleQty.clear(); salePrice.clear(); _lockedPrice = '';
       await refresh();
       SyncService.syncNow();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('تم تسجيل البيع وتحديث المخزون')));
@@ -14982,7 +14984,7 @@ class _InventoryPageState extends State<InventoryPage> {
   );
 
   /// خانة في كارت البيع/المرتجع: نفس شكل الصورة اللي بعتها المستخدم.
-  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, String? errorText, ValueChanged<String>? onChanged, VoidCallback? onScan, bool readOnly = false}) => TextField(
+  Widget _cardField(TextEditingController c, String hint, {IconData? icon, bool number = false, bool max4 = false, String? errorText, ValueChanged<String>? onChanged, VoidCallback? onScan, bool readOnly = false, String? prefixText}) => TextField(
     controller: c,
     readOnly: readOnly,
     canRequestFocus: !readOnly,
@@ -14994,6 +14996,8 @@ class _InventoryPageState extends State<InventoryPage> {
       hintText: hint,
       hintStyle: TextStyle(fontSize: 13, color: muted),
       errorText: errorText,
+      prefixText: prefixText,
+      prefixStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: muted),
       errorStyle: TextStyle(fontSize: 10.5, color: danger),
       filled: true,
       fillColor: readOnly ? softFill : fieldBg,
@@ -15016,7 +15020,7 @@ class _InventoryPageState extends State<InventoryPage> {
     _cardField(saleName, 'اسم الصنف', icon: Icons.inventory_2_outlined, onChanged: _onSaleNameChanged),
     const SizedBox(height: 10),
     Row(children: [
-      Expanded(child: _cardField(saleQty, 'الكمية', number: true, onChanged: (_) => unawaited(_lockSalePrice(saleCode.text)))),
+      Expanded(child: _cardField(saleQty, 'الكمية', number: true, prefixText: _lockedPrice.isEmpty ? null : 'الكمية : ', onChanged: (_) => unawaited(_lockSalePrice(saleCode.text)))),
       const SizedBox(width: 10),
       Expanded(child: _cardField(salePrice, 'السعر', readOnly: true)),
     ]),
@@ -15333,8 +15337,8 @@ class SalesLogCard extends StatelessWidget {
             // لو الأعمدة مش بتوسع على عرض الشاشة الجدول بيتمرر أفقي، ومفيش عمود بيتشال.
             // عرض الأعمدة مضبوط إن الجدول كله يقعد جوه الكارت من غير أي قص
             // رقم الأوردر نزل تحت اسم الصنف، فالأعمدة كلها بقت واسعة ومفيش قص
-            final nameW = 96 * sc, codeW = 30 * sc, qtyW = 26 * sc;
-            final revW = 46 * sc, profitW = 40 * sc, actW = 42 * sc;
+            final nameW = 88 * sc, codeW = 30 * sc, qtyW = 28 * sc;
+            final revW = 62 * sc, profitW = 54 * sc, actW = 44 * sc;
             final baseW = (nameW + codeW + qtyW + revW + profitW + actW) + 16;
             final slack = box.maxWidth - baseW;
             final nameColW = slack > 0 ? nameW + slack : nameW;
