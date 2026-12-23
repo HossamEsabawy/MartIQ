@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MartIQ — محلك في جيبك</title>
+<meta name="description" content="تطبيق MartIQ لإدارة المحل من الموبايل: أصناف ومخزون، مبيعات، أرباح وتقارير. يشتغل من غير نت.">
+<meta name="theme-color" content="#F4F6F5">
+<link rel="icon" href="MartIQ/assets/app_logo.png">
+<link rel="apple-touch-icon" href="MartIQ/assets/app_logo.png">
+<style>
+  :root{
+    --bg:#F4F6F5; --card:#FFFFFF; --ink:#23313C; --sub:#5E6E7A;
+    --navy:#2C4A64; --navy-d:#22394C; --blue:#2B85C3; --line:#E3EAEA;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;
+    line-height:1.6; -webkit-text-size-adjust:100%;
+    display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px 16px;
+  }
+  main{width:100%; max-width:420px; text-align:center}
+  .icon{width:104px;height:104px;border-radius:24px;display:block;margin:0 auto 18px;box-shadow:0 8px 24px rgba(20,40,70,.18)}
+  h1{font-size:34px;margin:0 0 6px;letter-spacing:.2px}
+  h1 .iq{color:var(--blue)}
+  .tag{font-size:17px;color:var(--sub);margin:0 auto 26px;max-width:340px}
+  .btn{
+    display:flex;align-items:center;justify-content:center;gap:10px;
+    background:var(--navy);color:#fff;text-decoration:none;
+    font-size:19px;font-weight:700;border-radius:16px;padding:17px 20px;
+    box-shadow:0 6px 18px rgba(44,74,100,.25);
+  }
+  .btn:active{background:var(--navy-d)}
+  .btn svg{flex:0 0 auto}
+  .meta{font-size:13px;color:var(--sub);margin:12px 0 0}
+  .features{
+    background:var(--card);border:1px solid var(--line);border-radius:18px;
+    padding:16px 18px;margin:22px 0 0;text-align:right;
+  }
+  .features p{margin:0;font-size:15px;color:var(--ink)}
+  .features p+p{margin-top:8px;color:var(--sub);font-size:14px}
+  .note{font-size:13px;color:var(--sub);margin:16px 0 0;line-height:1.7}
+  footer{margin:26px 0 0;font-size:13px;color:var(--sub)}
+  footer a{color:var(--navy);text-decoration:none;border-bottom:1px solid rgba(44,74,100,.25)}
+</style>
+</head>
+<body>
+<main>
+  <img class="icon" src="MartIQ/assets/app_logo.png" alt="أيقونة تطبيق MartIQ" width="104" height="104">
+  <h1>Mart<span class="iq">IQ</span></h1>
+  <p class="tag">تطبيق بيدير محلك من الموبايل: مخزون، بيع، أرباح، وتقارير — ويشتغل من غير نت.</p>
+
+  <a class="btn" href="https://github.com/HossamEsabawy/MartIQ/releases/download/v3.4.38/MartIQ-3.4.38-arm64.apk">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>
+    </svg>
+    حمّل التطبيق
+  </a>
+  <p class="meta">أندرويد · الإصدار 3.4.38 · arm64</p>
+
+  <div class="features">
+    <p>أصنافك ومخزونك وقيمة المخزون بالتكلفة.</p>
+    <p>كل بيعة بتتسجل، والربح بيتحسب مع كل عملية.</p>
+    <p>تقرير آخر اليوم: بعت كام، كسبت كام، وأنهي صنف قرب يخلص.</p>
+  </div>
+
+  <p class="note">لو التحميل مبدأش، افتح الإعدادات واسمح للمتصفح إنه يثبّت تطبيقات.</p>
+
+  <footer>
+    <a href="privacy.html">سياسة الخصوصية</a>
+    <span> · </span>
+    <a href="https://github.com/HossamEsabawy/MartIQ/releases">كل الإصدارات</a>
+  </footer>
+</main>
+</body>
+</html>
