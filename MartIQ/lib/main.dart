@@ -14133,56 +14133,59 @@ class _StockPageState extends State<StockPage> {
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(flex: 5, child: TextField(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
             controller: srcBarcode,
             keyboardType: TextInputType.text,
             textDirection: TextDirection.ltr,
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               hintText: 'الباركود',
-              hintStyle: const TextStyle(fontSize: 11.5),
+              hintStyle: const TextStyle(fontSize: 12),
               isDense: true, filled: true, fillColor: fieldBg,
-              suffixIcon: IconButton(tooltip: 'مسح باركود', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 26, minHeight: 26), icon: Icon(Icons.qr_code_scanner, size: 16, color: sage), onPressed: _scanForSource),
-              suffixIconConstraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+              suffixIcon: IconButton(tooltip: 'مسح باركود', padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 30, minHeight: 30), icon: Icon(Icons.qr_code_scanner, size: 18, color: sage), onPressed: _scanForSource),
+              suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             ),
-          )),
-          const SizedBox(width: 6),
-          Expanded(flex: 3, child: TextField(
-            controller: srcCode,
-            readOnly: true,
-            canRequestFocus: false,
-            textDirection: TextDirection.ltr,
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: muted),
-            decoration: InputDecoration(
-              hintText: 'الكود',
-              hintStyle: const TextStyle(fontSize: 11),
-              isDense: true, filled: true, fillColor: softFill,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-            ),
-          )),
-          const SizedBox(width: 6),
-          Expanded(flex: 5, child: TextField(
+          ),
+          const SizedBox(height: 8),
+          TextField(
             controller: srcName,
             onChanged: (_) => setState(() {}),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             decoration: InputDecoration(
               hintText: 'اسم المنتج',
-              hintStyle: const TextStyle(fontSize: 11.5),
+              hintStyle: const TextStyle(fontSize: 12),
               isDense: true, filled: true, fillColor: fieldBg,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             ),
-          )),
-          const SizedBox(width: 4),
-          SizedBox(height: 46, width: 42, child: FilledButton(
-            onPressed: _addSource,
-            style: FilledButton.styleFrom(minimumSize: const Size(42, 46), padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-            child: const Icon(Icons.add, size: 20),
-          )),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: TextField(
+              controller: srcCode,
+              readOnly: true,
+              canRequestFocus: false,
+              textDirection: TextDirection.ltr,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: muted),
+              decoration: InputDecoration(
+                hintText: 'الكود المولّد',
+                hintStyle: const TextStyle(fontSize: 12),
+                isDense: true, filled: true, fillColor: softFill,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              ),
+            )),
+            const SizedBox(width: 8),
+            SizedBox(height: 46, child: FilledButton(
+              onPressed: _addSource,
+              style: FilledButton.styleFrom(minimumSize: const Size(96, 46), padding: const EdgeInsets.symmetric(horizontal: 18), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              child: const Text('حفظ', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
+            )),
+          ]),
         ]),
       ),
       if (sources.isEmpty)
@@ -14192,9 +14195,9 @@ class _StockPageState extends State<StockPage> {
           padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
           decoration: BoxDecoration(color: softFill, border: Border(top: BorderSide(color: line))),
           child: Row(children: [
-            SizedBox(width: 110, child: Text('الباركود', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
+            SizedBox(width: 104, child: Text('الباركود', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
             const SizedBox(width: 12),
-            SizedBox(width: 84, child: Text('الكود المولّد', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
+            SizedBox(width: 58, child: Text('الكود المولّد', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
             const SizedBox(width: 12),
             Expanded(child: Text('اسم الصنف', style: TextStyle(fontSize: kTableHeaderSize, fontWeight: FontWeight.w800, color: navy))),
             const SizedBox(width: 30),
@@ -14205,9 +14208,9 @@ class _StockPageState extends State<StockPage> {
           padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
           decoration: BoxDecoration(border: Border(top: BorderSide(color: line))),
           child: Row(children: [
-            SizedBox(width: 110, child: Text((barcodesByCode['${r['source_code']}'] ?? '—'), textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: navy))),
+            SizedBox(width: 104, child: Text((barcodesByCode['${r['source_code']}'] ?? '—'), textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: navy))),
             Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 6), color: line),
-            SizedBox(width: 72, child: Text('${r['source_code']}', textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: sage))),
+            SizedBox(width: 58, child: Text('${r['source_code']}', textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: sage))),
             Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 6), color: line),
             Expanded(child: Text('${r['product_name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: navy))),
             SizedBox(width: 30, child: InkWell(onTap: () => _deleteSource('${r['source_code']}', '${r['product_name']}'), child: Icon(Icons.delete_outline, size: 17, color: danger))),
@@ -14355,6 +14358,12 @@ class _PinnedBar extends SliverPersistentHeaderDelegate {
   @override bool shouldRebuild(covariant _PinnedBar oldDelegate) => oldDelegate.height != height || oldDelegate.child != child;
 }
 
+double saleTotalOf(double unitPrice, String qtyText) {
+  final typed = double.tryParse(qtyText.trim());
+  final qty = (typed == null || typed <= 0) ? 1.0 : typed;
+  return round2(unitPrice * qty);
+}
+
 class InventoryPage extends StatefulWidget {
   /// 'all' = القديم (إضافة + بيع + سجل + إدارة)، 'sell' = بيع + سجل المبيعات، 'add' = إضافة منتج بس.
   final String section;
@@ -14450,7 +14459,7 @@ class _InventoryPageState extends State<InventoryPage> {
   List<Map<String,Object?>> rows = [];
   List<Map<String,Object?>> dashboardSales = [];
   bool showMoreCharts = false;
-  final code = TextEditingController(), name = TextEditingController(), qty = TextEditingController(), cost = TextEditingController(), price = TextEditingController(), searchCode = TextEditingController(), searchName = TextEditingController(), saleCode = TextEditingController(), saleName = TextEditingController(), saleQty = TextEditingController(), salePrice = TextEditingController();
+  final code = TextEditingController(), name = TextEditingController(), qty = TextEditingController(), cost = TextEditingController(), price = TextEditingController(), searchCode = TextEditingController(), searchName = TextEditingController(), saleCode = TextEditingController(), saleName = TextEditingController(), saleQty = TextEditingController(text: '1'), salePrice = TextEditingController();
   final _nodes = <FocusNode>[FocusNode(), FocusNode(), FocusNode(), FocusNode(), FocusNode()];
   int focusIdx = -1;
   List<Map<String, Object?>> salesRows = [];
@@ -14565,17 +14574,28 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   /// السعر بيتحدد من المخزون: بيتعرض في الخانة ومقفول، ومفيش تعديل سعر من شاشة البيع.
-  void _lockSalePrice(String code) {
+  /// الخانة بتعرض الإجمالي = سعر بيع الصنف × الكمية، وبتتحدث مع أي تغيير في الكمية.
+  Future<void> _lockSalePrice(String code) async {
     final c = code.trim().toLowerCase();
     Map<String, Object?>? hit;
     if (c.isNotEmpty) {
       for (final r in rows) {
         if ('${r['code']}'.toLowerCase() == c) { hit = r; break; }
       }
+      // القائمة المحلية ممكن تكون لسه ما اتحمّلتش: بنسأل الداتابيز على طول
+      if (hit == null) hit = await ShopDb.instance.productByCode(c);
+      if (!mounted) return;
     }
-    final p = hit == null ? '' : money.format(numOf(hit['sale_price']));
-    if (p == _lockedPrice && salePrice.text == p) return;
-    setState(() { _lockedPrice = p; salePrice.text = p; });
+    if (hit == null) {
+      if (salePrice.text.isEmpty) return;
+      setState(() { _lockedPrice = ''; salePrice.text = ''; });
+      return;
+    }
+    final unit = numOf(hit['sale_price']);
+    final total = saleTotalOf(unit, saleQty.text);
+    final label = 'السعر : ${money.format(total)}';
+    if (label == salePrice.text) return;
+    setState(() { _lockedPrice = money.format(total); salePrice.text = label; });
   }
 
   /// كود اتكتب: بنجيب اسم الصنف ونعرضه في خانة الاسم، وبنقفل السعر من المخزون.
@@ -14583,7 +14603,7 @@ class _InventoryPageState extends State<InventoryPage> {
     setState(() => _checkCode(saleCode, (e) => _saleCodeErr = e));
     if (codeIsDigits(v) || v.trim().isEmpty) await _showSaleName(v);
     if (saleName.text != _saleItemName) saleName.text = _saleItemName;
-    _lockSalePrice(v);
+    await _lockSalePrice(v);
   }
 
   /// اسم اتكتب: لو طابق صنف واحد بس بنحط كوده في خانة الكود.
@@ -14596,7 +14616,7 @@ class _InventoryPageState extends State<InventoryPage> {
     if (saleCode.text == c) return;
     saleCode.text = c;
     _saleItemName = '${matches.first['name']}';
-    _lockSalePrice(c);
+    unawaited(_lockSalePrice(c));
   }
 
   Future<void> _showDeleted() async {
@@ -14791,7 +14811,7 @@ class _InventoryPageState extends State<InventoryPage> {
       for (final r in rows) { if ('${r['code']}' == target) { targetRow = r; break; } }
       if (numOf(targetRow?['sale_price']) <= 0) throw Exception('الصنف ملوش سعر بيع. عدّل السعر من المخزون الأول');
       await ShopDb.instance.recordSale(target, q);
-      saleCode.clear(); saleQty.clear(); salePrice.clear(); _lockedPrice = '';
+      saleCode.clear(); saleQty.text = '1'; salePrice.clear(); _lockedPrice = '';
       await refresh();
       SyncService.syncNow();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: const Duration(seconds: 1), content: Text('تم تسجيل البيع وتحديث المخزون')));
@@ -14951,6 +14971,7 @@ class _InventoryPageState extends State<InventoryPage> {
     ),
   );
 
+/// إجمالي البيع = سعر بيع الصنف × الكمية. الكمية الفاضية أو الصفر بتتحسب ١.
   /// زر «امسح» اللي جوه الخانة: مساحة ثابتة فمايزحش الكلام.
   Widget _scanChip(VoidCallback onTap, {bool compact = false, bool tiny = false}) => IconButton(
     tooltip: 'مسح باركود',
@@ -14995,7 +15016,7 @@ class _InventoryPageState extends State<InventoryPage> {
     _cardField(saleName, 'اسم الصنف', icon: Icons.inventory_2_outlined, onChanged: _onSaleNameChanged),
     const SizedBox(height: 10),
     Row(children: [
-      Expanded(child: _cardField(saleQty, 'الكمية', number: true)),
+      Expanded(child: _cardField(saleQty, 'الكمية', number: true, onChanged: (_) => unawaited(_lockSalePrice(saleCode.text)))),
       const SizedBox(width: 10),
       Expanded(child: _cardField(salePrice, 'السعر', readOnly: true)),
     ]),

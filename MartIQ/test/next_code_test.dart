@@ -72,4 +72,12 @@ void main() {
       throwsA(isA<Exception>()),
     );
   });
+
+  test('إجمالي البيع = سعر الصنف × الكمية', () {
+    expect(saleTotalOf(75, '3'), 225);
+    expect(saleTotalOf(75, ''), 75);
+    expect(saleTotalOf(75, '0'), 75);
+    expect(saleTotalOf(2.5, '4'), 10);
+    expect(saleTotalOf(19.99, '2'), 39.98);
+  });
 }
