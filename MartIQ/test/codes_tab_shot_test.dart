@@ -174,6 +174,9 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('كود المنتج'));
     await _settle(tester);
+    await expectLater(find.byType(Scaffold).first, matchesGoldenFile('goldens/codes_tab_empty_light.png'));
+    await tester.enterText(find.widgetWithText(TextField, 'الباركود').first, '6221031459999');
+    await _settle(tester);
     await expectLater(find.byType(Scaffold).first, matchesGoldenFile('goldens/codes_tab_light.png'));
   });
 

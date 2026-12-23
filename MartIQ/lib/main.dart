@@ -13932,9 +13932,6 @@ class _StockPageState extends State<StockPage> {
       final p = await ShopDb.instance.products();
       final sc = await ShopDb.instance.sourceProducts();
       final bm = await ShopDb.instance.barcodeMapByCode();
-      if (srcCode.text.trim().isEmpty) {
-        try { srcCode.text = await ShopDb.instance.nextSourceCode(); } catch (_) { srcCode.text = ''; }
-      }
       if (mounted) setState(() { products = p; sources = sc; barcodesByCode = bm; loading = false; });
     } catch (e) {
       logIt('MartIQ stock refresh: $e');
@@ -13973,7 +13970,16 @@ class _StockPageState extends State<StockPage> {
     setState(() => searchCode.text = hit != null ? '${hit['code']}' : b);
   }
 
-  /// مسح في تاب «أكواد الأصناف»: الباركود بيتحط في خانته، والكود المولّد بيفضل زي ما هو.
+  /// الكود المولّد بيتعبى لوحده أول ما الباركود يتكتب أو يتسكان (لو الخانة فاضية).
+  Future<void> _fillGeneratedCode() async {
+    if (srcCode.text.trim().isNotEmpty) return;
+    try {
+      final c = await ShopDb.instance.nextSourceCode();
+      if (mounted) setState(() => srcCode.text = c);
+    } catch (_) {}
+  }
+
+  /// مسح في تاب «أكواد الأصناف»: الباركود بيتحط في خانته، والكود المولّد بيتعبى لوحده.
   Future<void> _scanForSource() async {
     final b = await _scanBarcode();
     if (b == null || !mounted) return;
@@ -14028,8 +14034,7 @@ class _StockPageState extends State<StockPage> {
       if (barcode.isNotEmpty) {
         try { await ShopDb.instance.saveBarcode(barcode, code); } catch (e) { logIt('MartIQ src barcode save: $e'); }
       }
-      srcBarcode.clear(); srcName.clear();
-      srcCode.text = await ShopDb.instance.nextSourceCode();
+      srcBarcode.clear(); srcName.clear(); srcCode.clear();
       await refresh();
       SyncService.syncNow();
       _toast('اتحفظ المنتج');
@@ -14139,7 +14144,7 @@ class _StockPageState extends State<StockPage> {
             keyboardType: TextInputType.text,
             textDirection: TextDirection.ltr,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) { setState(() {}); unawaited(_fillGeneratedCode()); },
             decoration: InputDecoration(
               hintText: 'الباركود',
               hintStyle: const TextStyle(fontSize: 12),
