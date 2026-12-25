@@ -5976,7 +5976,7 @@ class AccountFormPage extends StatefulWidget {
 }
 
 class _AccountFormPageState extends State<AccountFormPage> {
-  final email = TextEditingController(), shop = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController(), code = TextEditingController(), invite = TextEditingController();
+  final email = TextEditingController(), shop = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController(), code = TextEditingController();
   bool busy = false, hide = true, otpStage = false;
   int resendLeft = 0;
   bool recoveryMode = false;
@@ -6000,29 +6000,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     if (AccountStore.instance.sessionNotice.isNotEmpty) info = AccountStore.instance.sessionNotice;
   }
 
-  @override void dispose() { _resendTimer?.cancel(); _inviteTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); invite.dispose(); super.dispose(); }
-
-  // كود التفعيل: بنتأكد منه وهو بيكتب، من غير ما نستنى الضغط على «إنشاء الحساب»
-  Timer? _inviteTimer;
-  String? inviteMsg;
-  bool inviteOk = false, inviteChecking = false, inviteChecked = false;
-  void _onInviteChanged(String v) {
-    _inviteTimer?.cancel();
-    final text = v.trim();
-    setState(() { inviteMsg = null; inviteOk = false; inviteChecking = false; });
-    if (text.isEmpty) return;
-    _inviteTimer = Timer(const Duration(milliseconds: 700), () async {
-      if (!mounted) return;
-      setState(() => inviteChecking = true);
-      final r = await AccountStore.instance.validateInvite(text);
-      if (!mounted) return;
-      setState(() {
-        inviteChecking = false;
-        inviteOk = r['valid'] == true;
-        inviteMsg = inviteOk ? 'الكود صالح' : ('${r['message_ar'] ?? ''}'.trim().isEmpty ? 'هذا الكود غير صالح' : inviteWordFix('${r['message_ar']}'));
-      });
-    });
-  }
+  @override void dispose() { _resendTimer?.cancel(); email.dispose(); shop.dispose(); pass.dispose(); confirm.dispose(); code.dispose(); super.dispose(); }
 
   /// طلب كود تفعيل على واتساب برسالة جاهزة.
   Future<void> _requestCode() async {
@@ -6051,15 +6029,9 @@ class _AccountFormPageState extends State<AccountFormPage> {
         if (policy != null) throw Exception(policy);
         if (commonPasswords.contains(pw.toLowerCase())) throw Exception('كلمة المرور هذه شائعة للغاية، اختر واحدة أخرى');
         if (pw != confirm.text) throw Exception('تأكيد كلمة المرور غير مطابق');
-        final inviteCode = invite.text.trim();
-        if (inviteCode.isEmpty) throw Exception('اكتب كود التفعيل');
-        final check = await AccountStore.instance.validateInvite(inviteCode);
-        if (check['valid'] != true) {
-          final m = '${check['message_ar'] ?? ''}'.trim();
-          throw Exception(m.isEmpty ? 'هذا الكود غير صالح' : m);
-        }
-        inviteChecked = true;
-        await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw, inviteCode: inviteCode);
+        // التسجيل من غير كود تفعيل: الحساب بيدخل تجربة ٥ أيام، وبوابة الكود
+        // بتظهر بعد ما التجربة تخلص بس.
+        await AccountStore.instance.signUp(email: email.text.trim(), shopName: shop.text, password: pw);
         if (AccountStore.instance.pendingEmail) {
           final serverMsg = AccountStore.instance.pendingSignupMessage;
           setState(() { otpStage = true; info = serverMsg.isNotEmpty ? serverMsg : 'أرسلنا إليك كود من ٦ أرقام على ${email.text.trim()}'; });
@@ -6080,10 +6052,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          var m = friendlyError(e);
-          // كود التفعيل بيتخصم جوه التسجيل نفسه، فلو التسجيل فشل الكود لسه سليم
-          if (isSetup && inviteChecked) m = '$m\nلم يستخدم كود التفعيل، ويمكنك المحاولة مرة أخرى بالكود نفسه.';
-          error = m;
+          error = friendlyError(e);
           if (AccountStore.instance.pendingEmail) otpStage = true;
         });
       }
@@ -6239,28 +6208,6 @@ class _AccountFormPageState extends State<AccountFormPage> {
         TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, textAlign: TextAlign.left, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
         const SizedBox(height: 10),
         if (isSetup) ...[
-          TextField(
-            controller: invite,
-            textDirection: TextDirection.ltr,
-            textAlign: TextAlign.left,
-            scrollPadding: const EdgeInsets.only(bottom: 170), 
-            textCapitalization: TextCapitalization.characters,
-            onChanged: _onInviteChanged,
-            decoration: InputDecoration(
-              labelText: 'كود التفعيل',
-              prefixIcon: const Icon(Icons.confirmation_number_outlined),
-              suffixIcon: inviteChecking
-                  ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
-                  : (inviteOk ? const Icon(Icons.check_circle, color: Color(0xFF2E7D5B)) : null),
-            ),
-          ),
-          const SizedBox(height: 8),
-          const RequestCodeBar(),
-          if (inviteMsg != null) Padding(
-            padding: const EdgeInsets.only(top: 6, right: 4),
-            child: Text(inviteMsg!, style: TextStyle(fontSize: 11.5, height: 1.5, fontWeight: FontWeight.w600, color: inviteOk ? const Color(0xFF2E7D5B) : const Color(0xFFB3261E))),
-          ),
-          const SizedBox(height: 10),
           TextField(controller: shop, scrollPadding: const EdgeInsets.only(bottom: 170), decoration: const InputDecoration(labelText: 'اسم المحل', prefixIcon: Icon(Icons.storefront_outlined))),
           const SizedBox(height: 10),
         ],

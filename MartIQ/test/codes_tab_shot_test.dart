@@ -234,6 +234,22 @@ void main() {
     await expectLater(find.byType(Scaffold).first, matchesGoldenFile('goldens/sales_log_light.png'));
   });
 
+  testWidgets('signup form light', (tester) async {
+    activePalette.value = lightPalette;
+    await tester.binding.setSurfaceSize(const Size(360, 780));
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: _themed(Brightness.light),
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: AccountFormPage(isSetup: true, onDone: () {}),
+      ),
+    ));
+    await _settle(tester);
+    await expectLater(find.byType(Scaffold).first, matchesGoldenFile('goldens/signup_no_code_light.png'));
+  });
+
   testWidgets('codes tab dark', (tester) async {
     activePalette.value = darkPalette;
     await tester.binding.setSurfaceSize(const Size(360, 780));
