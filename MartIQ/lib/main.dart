@@ -3027,7 +3027,7 @@ class ShopDb {
     }
     // الصلاحية منتهية: مفيش أي كتابة على الجهاز لحد ما يتفعّل كود جديد
     if (AccountStore.instance.inviteBlocked && !inviteGateBypassForTests && !AccountStore.instance.adminVisible) {
-      throw Exception('انتهت صلاحية الكود. اكتب كود تفعيل جديد للمتابعة — بياناتك على الجهاز كما هي.');
+      throw Exception('فعّل حسابك عشان تكمل. بياناتك زي ما هي.');
     }
   }
 
@@ -5790,15 +5790,19 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text('فعّل حسابك', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text(
+          AccountStore.instance.inviteReason == 'unknown'
+              ? 'محتاجين نتأكد من حالة حسابك. وصّل النت وأعد فتح التطبيق.'
+              : 'التجربة المجانية خلصت، وبياناتك محفوظة زي ما هي.',
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
           const SizedBox(height: 4),
-          Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
+          Text('انتهت التجربة يوم ${arabicDateOf(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
         ],
         const SizedBox(height: 18),
-        TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود التفعيل')),
+        TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(labelText: 'كود التفعيل')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
         const SizedBox(height: 14),
         SizedBox(width: double.infinity, child: FilledButton(
@@ -5809,7 +5813,7 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 10),
         const RequestCodeBar(),
         const SizedBox(height: 12),
-        Text('بياناتك على الجهاز كما هي، ولن تمسح.', style: TextStyle(fontSize: 11.5, color: muted)),
+        Text('بياناتك على جهازك، مش هتتمسح.', style: TextStyle(fontSize: 11.5, color: muted)),
         const SizedBox(height: 18),
         // خروج من الجلسة بس — بيانات الجهاز تفضل زي ما هي
         TextButton(
@@ -8267,24 +8271,35 @@ String inviteBlockedMessage(String raw) {
   // الوصول نفسه مقفول على السيرفر: الحساب محتاج كود ساري قبل أي شغل
   if (r.contains('access')) return 'حسابك يحتاج كود تفعيل ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
   // شاشة التفعيل الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
-  if (r.contains('revoked') || r.contains('revoke')) return 'تم إلغاء تفعيل حسابك\nاضغط على الزر أدناه للحصول على كود جديد';
-  if (r.contains('expired') || r.contains('expire')) return 'انتهت تفعيل حسابك. اكتب كود تفعيل جديد من المشرف لتعود إلى العمل بكل بياناتك.';
-  // fail-closed: مفيش تفعيل نشطة أو الحالة مش معروفة
-  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك يحتاج كود تفعيل نشطًا. اكتب كود تفعيل من المشرف لتعود إلى العمل بكل بياناتك.';
-  if (r.contains('unknown')) return 'تعذر التحقق من كود التفعيل. اتصل بالإنترنت وأعد فتح التطبيق، أو اكتب كود تفعيل جديدًا.';
-  if (raw.trim().isEmpty) return 'تم إيقاف الكود على حسابك. اكتب كود تفعيل صالح من المشرف للمتابعة.';
+  if (r.contains('revoked') || r.contains('revoke')) return 'الكود ده ملغي. اطلب كود جديد.';
+  if (r.contains('expired') || r.contains('expire')) return 'التجربة المجانية خلصت، وبياناتك محفوظة زي ما هي.';
+  // fail-closed: مفيش تفعيل نشط أو الحالة مش معروفة
+  if (r.contains('no_invite') || r.contains('no invite')) return 'اكتب كود التفعيل عشان تكمل.';
+  if (r.contains('unknown')) return 'محتاجين نتأكد من حالة حسابك. وصّل النت وأعد فتح التطبيق.';
+  if (raw.trim().isEmpty) return 'اكتب كود التفعيل عشان تكمل.';
   return inviteReasonArabic(raw);
+}
+
+/// تاريخ بالأرقام العربية بصيغة يوم/شهر/سنة — لنص شاشة التفعيل.
+String arabicDateOf(DateTime d) {
+  const western = ['0','1','2','3','4','5','6','7','8','9'];
+  const arabic = ['٠','١','٢','٣','٤','٥','٦','٧','٨','٩'];
+  final s = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  final b = StringBuffer();
+  for (final ch in s.split('')) { final i = western.indexOf(ch); b.write(i >= 0 ? arabic[i] : ch); }
+  return b.toString();
 }
 
 String inviteReasonArabic(String raw) {
   final r = raw.trim().toLowerCase();
   if (r.isEmpty) return '';
-  if (r.contains('revoked') || r.contains('revoke')) return 'هذا الكود ملغى، اطلب كود جديد';
-  if (r.contains('used') || r.contains('already')) return 'هذا الكود استخدم من قبل';
-  if (r.contains('expired') || r.contains('expire')) return 'انتهت صلاحية هذا الكود';
-  if (r.contains('unknown_or_unavailable') || r.contains('not found') || r.contains('unavailable')) return 'الكود غير موجود أو غير متاح';
+  if (r.contains('rate') || r.contains('too many')) return 'حاولت كتير، استنى شوية وجرّب تاني';
+  if (r.contains('offline') || r.contains('network') || r.contains('connection') || r.contains('socket')) return 'محتاج نت عشان نتأكد من الكود';
+  if (r.contains('revoked') || r.contains('revoke')) return 'الكود ده ملغي';
+  if (r.contains('used') || r.contains('already')) return 'الكود ده اتستخدم قبل كده';
+  if (r.contains('expired') || r.contains('expire')) return 'الكود ده انتهت صلاحيته';
   if (RegExp(r'[\u0600-\u06FF]').hasMatch(raw)) return raw.trim();
-  return 'الكود غير صالح، جرب كود آخر أو اطلب كود جديد';
+  return 'الكود غلط، جرّب تاني';
 }
 
 /// ليبل حالة كود التفعيل. قيم السيرفر أربعة بس: unused / used / revoked / expired،
@@ -8584,7 +8599,7 @@ class _AdminPageState extends State<AdminPage> {
   String _day(Object? v) { final d = _date(v); return d == null ? '-' : DateFormat('yyyy/MM/dd').format(d.toLocal()); }
   Future<void> _export() async {
     if (AccountStore.instance.inviteBlocked) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('انتهت صلاحية الكود — التصدير متوقف حتى تكتب كودًا جديدًا')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('فعّل حسابك عشان تكمّل التصدير')));
       return;
     }
     try {
@@ -10641,7 +10656,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     if (!mounted) return;
     // الصلاحية منتهية: مفيش نسخة احتياطية تخرج من الجهاز
     if (AccountStore.instance.inviteBlocked) {
-      _msg('انتهت صلاحية الكود — النسخة الاحتياطية متوقفة حتى تكتب كودًا جديدًا');
+      _msg('فعّل حسابك عشان تكمّل النسخة الاحتياطية');
       return;
     }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -13239,7 +13254,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
       return;
     }
     if (AccountStore.instance.inviteBlocked) {
-      setState(() => error = 'انتهت صلاحية الكود — العملية متوقفة حتى تكتب كودًا جديدًا');
+      setState(() => error = 'فعّل حسابك عشان تكمّل');
       return;
     }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
