@@ -10940,7 +10940,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
   }
 
   @override Widget build(BuildContext context) {
-    if (_gateReady && _trial.blocked && !AccountStore.instance.adminVisible) return TrialBlockPage(state: _trial, onRetry: _retryGate);
+    // بوابة «انتهت الفترة التجريبية» اتشالت: البوابة الوحيدة هي شاشة كود التفعيل.
+    // الصلاحية بتيجي من الكود (٣٠ يوم تُضاف لـ trial_ends_at على السيرفر).
     return _buildHome(context);
   }
 
