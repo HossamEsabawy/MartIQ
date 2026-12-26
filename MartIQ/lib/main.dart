@@ -5790,16 +5790,16 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text('تفعيل الحساب', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text('انتهت صلاحية الكود', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
         Text(
           AccountStore.instance.inviteReason == 'unknown'
               ? 'تعذّر التحقق من حالة حسابك. اتصل بالإنترنت ثم أعد فتح التطبيق.'
-              : 'انتهت فترة التجربة المجانية. بياناتك محفوظة كما هي.',
+              : 'اكتب كود تفعيل جديد للمتابعة. بياناتك محفوظة كما هي.',
           textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
           const SizedBox(height: 4),
-          Text('انتهت التجربة في ${arabicDateOf(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
+          Text('انتهت الصلاحية في ${arabicDateOf(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
         ],
         const SizedBox(height: 18),
         TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(labelText: 'كود التفعيل')),
@@ -8272,7 +8272,7 @@ String inviteBlockedMessage(String raw) {
   if (r.contains('access')) return 'حسابك يحتاج كود تفعيل ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
   // شاشة التفعيل الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
   if (r.contains('revoked') || r.contains('revoke')) return 'هذا الكود ملغى. اطلب كودًا جديدًا.';
-  if (r.contains('expired') || r.contains('expire')) return 'انتهت فترة التجربة المجانية. بياناتك محفوظة كما هي.';
+  if (r.contains('expired') || r.contains('expire')) return 'انتهت صلاحية التفعيل. بياناتك محفوظة كما هي.';
   // fail-closed: لا يوجد تفعيل نشط أو الحالة غير معروفة
   if (r.contains('no_invite') || r.contains('no invite')) return 'اكتب كود التفعيل للمتابعة.';
   if (r.contains('unknown')) return 'تعذّر التحقق من حالة حسابك. اتصل بالإنترنت ثم أعد فتح التطبيق.';
