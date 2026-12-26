@@ -12,7 +12,7 @@ on:
         default: 'obb'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -195,3 +195,14 @@ jobs:
             MartIQ/build/symbols
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub release (APK only)
+        if: ${{ inputs.target == 'obb' }}
+        working-directory: MartIQ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: //; s/+.*//')
+          gh release view "v$VER" >/dev/null 2>&1 \
+            && gh release upload "v$VER" "MartIQ-$VER-arm64.apk" --clobber \
+            || gh release create "v$VER" "MartIQ-$VER-arm64.apk" --title "MartIQ $VER" --notes "MartIQ $VER"
