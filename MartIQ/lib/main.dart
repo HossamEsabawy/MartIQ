@@ -5401,7 +5401,10 @@ class AccountStore {
         low.contains('xmlhttprequest error') ||
         low.contains('timed out') ||
         low.contains('timeout');
-    if (net) return 'تحقق من الاتصال وحاول مرة أخرى';
+    if (low.contains('not initialized') || low.contains('supabase') || low.contains('assertion')) {
+      return 'تحتاج اتصالًا بالإنترنت للتحقق من الكود';
+    }
+    if (net) return 'تحتاج اتصالًا بالإنترنت للتحقق من الكود';
     var reason = '';
     var code = '';
     if (e is PostgrestException) {
@@ -5427,6 +5430,10 @@ class AccountStore {
 
   Future<String?> claimNewInvite(String code) async {
     try {
+      // أي محاولة تفعيل لازم توصل للسيرفر فعلًا: نهيّئ الاتصال الأول،
+      // ولو مفيش اتصال نقول السبب الحقيقي بدل رفض عام فوري.
+      final ready = await ensureCloud(sync: false);
+      if (!ready || !cloudReady) return 'تحتاج اتصالًا بالإنترنت للتحقق من الكود';
       final res = await Supabase.instance.client.rpc('claim_new_invite', params: {'p_code': code.trim()}).timeout(const Duration(seconds: 20));
       if (res is! Map) {
         // رد مش متوقع من السيرفر: مايتحسبش قبول
