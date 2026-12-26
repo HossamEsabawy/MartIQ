@@ -359,15 +359,15 @@ String rejectReasonAr(String raw) {
   if (low.contains('products_user_id_code_key')) return 'كود الصنف مستخدم بالفعل على الخادم';
   if (low.contains('sales_user_device_local_uidx')) return 'البيعة مسجلة بالفعل على الخادم';
   if (low.contains('duplicate key') || low.contains('23505')) return 'السطر مكرر على الخادم';
-  if (low.contains('foreign key') || low.contains('23503')) return 'السطر مرتبط ببيانات مش موجودة على الخادم';
-  if (low.contains('statement timeout') || low.contains('57014')) return 'الخادم اتأخر في الرد (مهلة) — هيتعاد تلقائيًا';
+  if (low.contains('foreign key') || low.contains('23503')) return 'السطر مرتبط ببيانات غير موجودة على الخادم';
+  if (low.contains('statement timeout') || low.contains('57014')) return 'تأخر الخادم في الرد (مهلة) — ستُعاد المحاولة تلقائيًا';
   if (low.contains('not-null') || low.contains('23502')) return 'بيانات ناقصة في السطر';
   if (low.contains('check constraint') || low.contains('23514')) return 'قيمة مرفوضة حسب قواعد الخادم';
   if (low.contains('invalid input syntax') || low.contains('22p02')) return 'قيمة بصيغة غير صحيحة في السطر';
   if (low.contains('permission denied') || low.contains('42501')) return 'مرفوض: صلاحية أو تفعيل الحساب';
   if (low.contains('jwt') || low.contains('session')) return 'انتهت الجلسة — يُرجى تسجيل الدخول من جديد';
   if (low.contains('schema cache') || low.contains('does not exist') || low.contains('relation')) {
-    return 'الخادم مش لاقي الجدول أو العمود المطلوب';
+    return 'الخادم لا يجد الجدول أو العمود المطلوب';
   }
   // سبب مش معروف: نعرضه مختصر بدل ما نخفيه
   final short = msg.length > 120 ? '${msg.substring(0, 120)}…' : msg;
@@ -1937,7 +1937,7 @@ String friendlyError(Object e) {
     return 'الاتصال بالإنترنت ضعيف الآن. حاول بعد قليل، وإن استمرت المشكلة فتحقق من الاتصال';
   }
   if (m.contains('already registered') || m.contains('already been registered') || m.contains('user already exists')) {
-    return 'هذا البريد مسجل من قبل، جرب تسجيل الدخول';
+    return 'هذا البريد مسجل من قبل، جرّب تسجيل الدخول';
   }
   if (m.contains('token has expired') || m.contains('invalid otp') || m.contains('otp_expired') || m.contains('invalid token') || m.contains('expired')) {
     return 'الكود غير صحيح أو انتهت صلاحيته، اضغط إعادة الإرسال';
@@ -3027,7 +3027,7 @@ class ShopDb {
     }
     // الصلاحية منتهية: مفيش أي كتابة على الجهاز لحد ما يتفعّل كود جديد
     if (AccountStore.instance.inviteBlocked && !inviteGateBypassForTests && !AccountStore.instance.adminVisible) {
-      throw Exception('انتهت صلاحية الكود. اكتب كود تفعيل جديد للمتابعة — بياناتك على الجهاز كما هي.');
+      throw Exception('فعّل حسابك للمتابعة. بياناتك محفوظة كما هي.');
     }
   }
 
@@ -3494,7 +3494,7 @@ class ShopDb {
       final n = int.tryParse('${row['n']}');
       if (n != null && n > maxN) maxN = n;
     }
-    if (maxN >= 9999) throw Exception('الأكواد خلصت (٩٩٩٩). امسح كود قديم عشان يتولّد كود جديد');
+    if (maxN >= 9999) throw Exception('انتهت الأكواد المتاحة (٩٩٩٩). احذف كودًا قديمًا ليُولَّد كود جديد');
     return (maxN + 1).toString().padLeft(4, '0');
   }
 
@@ -5790,15 +5790,19 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 12),
         brandWordmark(size: 24, weight: FontWeight.w800),
         const SizedBox(height: 16),
-        Text(AccountStore.instance.inviteReason == 'expired' ? 'انتهت صلاحية الكود' : 'تحتاج كود تفعيل جديد', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+        Text('تفعيل الحساب', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 8),
-        Text(inviteWordFix(inviteBlockedMessage(AccountStore.instance.inviteReason)), textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
+        Text(
+          AccountStore.instance.inviteReason == 'unknown'
+              ? 'تعذّر التحقق من حالة حسابك. اتصل بالإنترنت ثم أعد فتح التطبيق.'
+              : 'انتهت صلاحية التفعيل. بياناتك محفوظة كما هي.',
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 13, height: 1.7, color: muted)),
         if (AccountStore.instance.inviteReason == 'expired' && AccountStore.instance.inviteExpiresAt != null) ...[
           const SizedBox(height: 4),
-          Text('انتهت يوم ${DateFormat('yyyy/MM/dd').format(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
+          Text('انتهت الصلاحية في ${arabicDateOf(AccountStore.instance.inviteExpiresAt!.toLocal())}', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: muted)),
         ],
         const SizedBox(height: 18),
-        TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(hintText: 'كود التفعيل')),
+        TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(labelText: 'كود التفعيل')),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
         const SizedBox(height: 14),
         SizedBox(width: double.infinity, child: FilledButton(
@@ -5809,7 +5813,7 @@ class _InviteGatePageState extends State<InviteGatePage> {
         const SizedBox(height: 10),
         const RequestCodeBar(),
         const SizedBox(height: 12),
-        Text('بياناتك على الجهاز كما هي، ولن تمسح.', style: TextStyle(fontSize: 11.5, color: muted)),
+        Text('بياناتك محفوظة على جهازك ولن تُحذف.', style: TextStyle(fontSize: 11.5, color: muted)),
         const SizedBox(height: 18),
         // خروج من الجلسة بس — بيانات الجهاز تفضل زي ما هي
         TextButton(
@@ -6753,7 +6757,7 @@ class DeltaSync {
       try {
         await db.db.delete('sync_rejects',
             where: "server_message LIKE ? OR server_message LIKE ? OR server_message LIKE ? OR server_message LIKE ?",
-            whereArgs: ['%غير موجود في المخزون%', '%مفيش بيعة مطابقة%', '%بيعة%', '%device_id%']);
+            whereArgs: ['%غير موجود في المخزون%', '%لا توجد بيعة مطابقة%', '%بيعة%', '%device_id%']);
       } catch (_) {}
 
       // ترتيب الرفع حسب التبعيات: الأصناف الأول، وبعدها اللي بيعتمد عليها
@@ -6858,7 +6862,7 @@ class DeltaSync {
             if (e is! Map) continue;
             final msg = '${e['message']}';
             // مش رفض حقيقي: الصنف أو البيعة لسه ما وصلوش السيرفر — الصف يتأجل للفة الجاية
-            final defer = msg.contains('غير موجود في المخزون') || msg.contains('مفيش بيعة مطابقة') || msg.contains('MQS01');
+            final defer = msg.contains('غير موجود في المخزون') || msg.contains('لا توجد بيعة مطابقة') || msg.contains('MQS01');
             if (defer) {
               logIt('MartIQ delta: $t row deferred (dependency): $msg');
               continue;
@@ -7402,7 +7406,7 @@ class SyncService {
   /// دي مش مشكلة بيانات: مجرد ترتيب، فبتتأجل بدل ما تتحجز أو تظهر كخطأ للمستخدم.
   static bool _isReturnWaitingForSale(Object e) {
     final m = '$e';
-    return m.contains('مفيش بيعة') || m.contains('مينفعش يتسجل مرتجع') || m.contains('الكمية المرتجعة') || m.contains('من غير بيعة');
+    return m.contains('لا توجد بيعة') || m.contains('مينفعش يتسجل مرتجع') || m.contains('الكمية المرتجعة') || m.contains('من غير بيعة');
   }
 
   /// مهلة من الخادم على الطلب نفسه (statement timeout) — مش رفض للصف ومش قطع نت.
@@ -8251,7 +8255,7 @@ class RequestCodeBar extends StatelessWidget {
         // شعار واتساب أبيض على الزرار الملوّن
         ColorFiltered(colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn), child: Image.asset('assets/wa.png', width: 18, height: 18, fit: BoxFit.contain)),
         const SizedBox(width: 6),
-        const Text('اطلب كود تفعيل', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+        const Text('طلب كود تفعيل', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
       ]),
     ),
   );
@@ -8267,24 +8271,34 @@ String inviteBlockedMessage(String raw) {
   // الوصول نفسه مقفول على السيرفر: الحساب محتاج كود ساري قبل أي شغل
   if (r.contains('access')) return 'حسابك يحتاج كود تفعيل ساري للمتابعة. بياناتك على الجهاز كما هي ولن تتأثر.';
   // شاشة التفعيل الملغاة: سطرين بس، والزرار اللي تحت هو اللي بيطلب الكود
-  if (r.contains('revoked') || r.contains('revoke')) return 'تم إلغاء تفعيل حسابك\nاضغط على الزر أدناه للحصول على كود جديد';
-  if (r.contains('expired') || r.contains('expire')) return 'انتهت تفعيل حسابك. اكتب كود تفعيل جديد من المشرف لتعود إلى العمل بكل بياناتك.';
-  // fail-closed: مفيش تفعيل نشطة أو الحالة مش معروفة
-  if (r.contains('no_invite') || r.contains('no invite')) return 'حسابك يحتاج كود تفعيل نشطًا. اكتب كود تفعيل من المشرف لتعود إلى العمل بكل بياناتك.';
-  if (r.contains('unknown')) return 'تعذر التحقق من كود التفعيل. اتصل بالإنترنت وأعد فتح التطبيق، أو اكتب كود تفعيل جديدًا.';
-  if (raw.trim().isEmpty) return 'تم إيقاف الكود على حسابك. اكتب كود تفعيل صالح من المشرف للمتابعة.';
+  if (r.contains('revoked') || r.contains('revoke')) return 'هذا الكود ملغى. اطلب كودًا جديدًا.';
+  if (r.contains('expired') || r.contains('expire')) return 'انتهت صلاحية التفعيل. بياناتك محفوظة كما هي.';
+  // fail-closed: لا يوجد تفعيل نشط أو الحالة غير معروفة
+  if (r.contains('no_invite') || r.contains('no invite')) return 'اكتب كود التفعيل للمتابعة.';
+  if (r.contains('unknown')) return 'تعذّر التحقق من حالة حسابك. اتصل بالإنترنت ثم أعد فتح التطبيق.';
+  if (raw.trim().isEmpty) return 'اكتب كود التفعيل للمتابعة.';
   return inviteReasonArabic(raw);
+}
+
+/// تاريخ بالأرقام العربية بصيغة يوم/شهر/سنة — لنص شاشة التفعيل.
+String arabicDateOf(DateTime d) {
+  const months = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  const western = ['0','1','2','3','4','5','6','7','8','9'];
+  const arabic = ['٠','١','٢','٣','٤','٥','٦','٧','٨','٩'];
+  String ar(String v) { final b = StringBuffer(); for (final ch in v.split('')) { final i = western.indexOf(ch); b.write(i >= 0 ? arabic[i] : ch); } return b.toString(); }
+  return '${ar(d.day.toString())} ${months[d.month - 1]} ${ar(d.year.toString())}';
 }
 
 String inviteReasonArabic(String raw) {
   final r = raw.trim().toLowerCase();
   if (r.isEmpty) return '';
-  if (r.contains('revoked') || r.contains('revoke')) return 'هذا الكود ملغى، اطلب كود جديد';
-  if (r.contains('used') || r.contains('already')) return 'هذا الكود استخدم من قبل';
+  if (r.contains('rate') || r.contains('too many')) return 'حاولت مرات كثيرة، انتظر قليلًا ثم أعد المحاولة';
+  if (r.contains('offline') || r.contains('network') || r.contains('connection') || r.contains('socket')) return 'تحتاج اتصالًا بالإنترنت للتحقق من الكود';
+  if (r.contains('revoked') || r.contains('revoke')) return 'هذا الكود ملغى';
+  if (r.contains('used') || r.contains('already')) return 'هذا الكود مستخدم من قبل';
   if (r.contains('expired') || r.contains('expire')) return 'انتهت صلاحية هذا الكود';
-  if (r.contains('unknown_or_unavailable') || r.contains('not found') || r.contains('unavailable')) return 'الكود غير موجود أو غير متاح';
   if (RegExp(r'[\u0600-\u06FF]').hasMatch(raw)) return raw.trim();
-  return 'الكود غير صالح، جرب كود آخر أو اطلب كود جديد';
+  return 'الكود غير صحيح، حاول مرة أخرى';
 }
 
 /// ليبل حالة كود التفعيل. قيم السيرفر أربعة بس: unused / used / revoked / expired،
@@ -8584,7 +8598,7 @@ class _AdminPageState extends State<AdminPage> {
   String _day(Object? v) { final d = _date(v); return d == null ? '-' : DateFormat('yyyy/MM/dd').format(d.toLocal()); }
   Future<void> _export() async {
     if (AccountStore.instance.inviteBlocked) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('انتهت صلاحية الكود — التصدير متوقف حتى تكتب كودًا جديدًا')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('فعّل حسابك لمتابعة التصدير')));
       return;
     }
     try {
@@ -10641,7 +10655,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
     if (!mounted) return;
     // الصلاحية منتهية: مفيش نسخة احتياطية تخرج من الجهاز
     if (AccountStore.instance.inviteBlocked) {
-      _msg('انتهت صلاحية الكود — النسخة الاحتياطية متوقفة حتى تكتب كودًا جديدًا');
+      _msg('فعّل حسابك لمتابعة النسخة الاحتياطية');
       return;
     }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -11223,7 +11237,7 @@ class _ManagementPageState extends State<ManagementPage> {
         await ShopDb.instance.deleteExpense(id);
       }
       await _load();
-      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'اتمسح المصروف');
+      _msg(table == 'returns' ? 'تم حذف المردود وأُعيدت الكمية كما كانت' : 'حُذف المصروف');
       SyncService.syncNow();
     } catch (e) {
       logIt('MartIQ delete row $table: $e');
@@ -12121,12 +12135,12 @@ const String kAboutTagline = 'MartIQ – Smart Management, Better Business.';
 /// تفاصيل كل إصدار: بند أو أكتر لكل إصدار، بالعربي الفصيح، والشاشة نفسها مش بتتغير.
 const Map<String, List<String>> kReleaseNotes = {
   '3.3.8': [
-    'أيقونة جديدة لزر الحاسبة: بيضاء في الوضع النهاري وكحلية في الوضع الليلي.',
+    'أيقونة جديدة لزر الحاسبة: بيضاء في الوضع النهاري وداكنة في الوضع الليلي.',
     'تكبير زر الحاسبة العائم ليظهر بوضوح.',
   ],
   '3.3.7': [
     'زر «إعادة الكل» في «السطور المرفوضة» يعيد كل الحركات دفعة واحدة برسالة واحدة.',
-    'كل العمليات الجماعية بقت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ومفيش رسائل معلقة بعد تسجيل الخروج.',
+    'كل العمليات الجماعية أصبحت رسالة واحدة بالعدد الفعلي بدل رسالة لكل سطر، ولا توجد رسائل معلقة بعد تسجيل الخروج.',
     'شاشة كود التفعيل تفضل ظاهرة للحساب المتوقف، وإدخال كود صحيح يدخّلك التطبيق من غير إعادة تسجيل الدخول.',
     'تغيير «كود الدعوة» إلى «كود التفعيل» في كل التطبيق.',
   ],
@@ -12820,7 +12834,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
         setState(() {
           busy = false;
           error = dbClosed
-            ? 'قاعدة البيانات كانت مقفولة في نص المسح، فمافيش حاجة اتغيرت. اضغط «حذف البيانات» تاني.'
+            ? 'كانت قاعدة البيانات مقفلة أثناء المسح، فلم يتغيّر أي شيء. اضغط «حذف البيانات» مرة أخرى.'
             : 'تعذر مسح بيانات الجهاز، ولم يتغير شيء. حاول مرة أخرى.';
         });
       }
@@ -12846,10 +12860,10 @@ class _WipeDataPageState extends State<WipeDataPage> {
         setState(() {
           busy = false;
           error = missing
-            ? 'الحذف ما اكتملش (حذف السحابة غير مفعل على الحساب). جاري إرجاع بياناتك من السحابة، ومفيش حاجة اتمسحت نهائيًا.'
+            ? 'لم يكتمل الحذف (حذف السحابة غير مفعّل على الحساب). جاري إرجاع بياناتك من السحابة، ولم يُحذف أي شيءجة اتمسحت نهائيًا.'
             : (msg == 'Exception: offline'
-                ? 'محتاج اتصال بالإنترنت لحذف نسخة السحابة. جاري إرجاع بياناتك من السحابة، ومفيش حاجة اتمسحت نهائيًا.'
-                : 'تعذر حذف نسخة السحابة. جاري إرجاع بياناتك من السحابة، ومفيش حاجة اتمسحت نهائيًا.');
+                ? 'تحتاج اتصالًا بالإنترنت لحذف نسخة السحابة. جاري إرجاع بياناتك من السحابة، ولم يُحذف أي شيءنهائيًا.'
+                : 'تعذر حذف نسخة السحابة. جاري إرجاع بياناتك من السحابة، ولم يُحذف أي شيء نهائيًا.');
         });
       }
       return;
@@ -12874,7 +12888,7 @@ class _WipeDataPageState extends State<WipeDataPage> {
     if (mounted) {
       setState(() {
         _step = _total;
-        _stepLabel = 'اتمسحت بيانات المحل';
+        _stepLabel = 'حُذفت بيانات المحل';
         busy = false;
         done = true;
         cloudNote = cloudLeft.isEmpty ? null : cloudLeft;
@@ -13138,7 +13152,7 @@ class BackupSettingsPage extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         leading: Icon(Icons.cleaning_services_outlined, color: sage),
         title: Text('تنظيف الأصناف القديمة', style: TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 14.5)),
-        subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text('حذف الأصناف اللي كودها مش ٤ أرقام مع حركات المخزون بتاعتها، بعد نسخة احتياطية', style: TextStyle(color: muted, fontSize: 11.5))),
+        subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text('حذف الأصناف التي لا يتكوّن كودها من ٤ أرقام مع حركات المخزون الخاصة بها، بعد نسخة احتياطية', style: TextStyle(color: muted, fontSize: 11.5))),
         trailing: Icon(Icons.chevron_left, color: muted),
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OldCodesCleanupPage())),
       )),
@@ -13155,7 +13169,7 @@ class BackupSettingsPage extends StatelessWidget {
             titleTextStyle: TextStyle(color: navy, fontSize: 17, fontWeight: FontWeight.w800),
             contentTextStyle: TextStyle(color: navy, fontSize: 13.5, height: 1.7),
             title: const Text('إعادة رفع كل البيانات'),
-            content: const Text('هيتم رفع كل الصفوف الموجودة على الجهاز للسحابة من جديد، وتحتاج اتصال بالإنترنت. البيانات على الجهاز مش هتتغير.', style: TextStyle(fontSize: 13.5, height: 1.7)),
+            content: const Text('سيُرفع كل الصفوف الموجودة على الجهاز إلى السحابة من جديد، وتحتاج اتصالًا بالإنترنت. البيانات على الجهاز مش هتتغير.', style: TextStyle(fontSize: 13.5, height: 1.7)),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
               FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: brandFill, foregroundColor: onBrand), child: const Text('ابدأ الرفع')),
@@ -13220,7 +13234,7 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
 
   Future<void> _load() async {
     if (!_dbBelongsHere) {
-      if (mounted) setState(() { loading = false; error = 'البيانات المعروضة مش بتاعة الحساب الحالي. سجّل الدخول من جديد.'; });
+      if (mounted) setState(() { loading = false; error = 'البيانات المعروضة لا تنتمي إلى الحساب الحالي. سجّل الدخول من جديد.'; });
       return;
     }
     try {
@@ -13235,11 +13249,11 @@ class _OldCodesCleanupPageState extends State<OldCodesCleanupPage> {
   Future<void> _run() async {
     if (busy) return;
     if (!_dbBelongsHere) {
-      setState(() => error = 'البيانات المعروضة مش بتاعة الحساب الحالي. سجّل الدخول من جديد.');
+      setState(() => error = 'البيانات المعروضة لا تنتمي إلى الحساب الحالي. سجّل الدخول من جديد.');
       return;
     }
     if (AccountStore.instance.inviteBlocked) {
-      setState(() => error = 'انتهت صلاحية الكود — العملية متوقفة حتى تكتب كودًا جديدًا');
+      setState(() => error = 'فعّل حسابك للمتابعة');
       return;
     }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -13983,7 +13997,7 @@ class _StockPageState extends State<StockPage> {
     final barcode = ShopDb.normBarcode(srcBarcode.text);
     if (name.isEmpty) { _toast('اكتب اسم المنتج'); return; }
     if (barcode.isEmpty) { _toast('الباركود مطلوب — اكتبه أو امسحه بالكاميرا'); return; }
-    if (code.isEmpty) { _toast('الأكواد خلصت (٩٩٩٩) — امسح كود قديم عشان يتولّد كود جديد'); return; }
+    if (code.isEmpty) { _toast('انتهت الأكواد المتاحة (٩٩٩٩) — احذف كودًا قديمًا ليُولَّد كود جديد'); return; }
     if (barcode.length < 6 || barcode.length > 32) { _toast('الباركود لازم يكون من ٦ إلى ٣٢ رقم'); return; }
     try {
       if (barcode.isNotEmpty) {
