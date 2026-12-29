@@ -71,6 +71,8 @@ PROGUARD = """# MartIQ: قواعد R8 — إبقاء Flutter والبلجنز ا
 -keep class dev.steenbakker.mobile_scanner.** { *; }
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.** { *; }
+-keep class net.sqlcipher.** { *; }
+-dontwarn net.sqlcipher.**
 -keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
 -dontwarn io.flutter.embedding.**
 -dontwarn com.google.mlkit.**
