@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart' as sqlc;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -3019,6 +3020,186 @@ class LocalAlerts {
   }
 }
 
+/// ---- تشفير ملف البيانات المحلي ----
+/// المفتاح عشوائي ٣٢ بايت، بيتحفظ في المخزن المشفر (Keystore) ومعاه نسخة
+/// احتياطية في مجلد التطبيق الخاص. مش مشتق من رمز القفل: لو الرمز اتنسي
+/// واستُعيد الحساب، البيانات تفضل مقروءة. القفل بيمنع الواجهة، والتشفير
+/// بيمنع قراءة الملف من بره التطبيق.
+const String kDbKeyName = 'db_key';
+const String _kPlainSqliteHeader = 'SQLite format 3\u0000';
+
+/// التست بيشتغل على قاعدة عادية (ffi): مفيش Keystore ولا مكتبة تشفير.
+final bool kPlainDbForTests = _detectFlutterTest();
+bool _detectFlutterTest() {
+  try {
+    return Platform.environment.containsKey('FLUTTER_TEST');
+  } catch (_) {
+    return false;
+  }
+}
+
+String _dbKeyNameFor(String accountKey) {
+  final k = accountKey.trim().toLowerCase();
+  if (k.isEmpty) return kDbKeyName;
+  return '${kDbKeyName}_${sha256.convert(utf8.encode(k)).toString().substring(0, 10)}';
+}
+
+/// مفتاح تشفير ملف الحساب. الترتيب: المخزن المشفر، وبعده النسخة الاحتياطية
+/// على الجهاز، وبعدهم مفتاح جديد بيتحفظ في الاتنين. عمرنا ما بنولّد مفتاح
+/// جديد وملف البيانات موجود ومشفر بمفتاح تاني.
+Future<String> dbKeyFor(String accountKey) async {
+  final name = _dbKeyNameFor(accountKey);
+  var backupPath = '';
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    backupPath = p.join(dir.path, '$name.key');
+  } catch (e) {
+    logIt('MartIQ db key dir: $e');
+  }
+  try {
+    final saved = (await lockStore.readAll())[name] ?? '';
+    if (saved.trim().isNotEmpty) return saved.trim();
+  } catch (e) {
+    logIt('MartIQ db key read: $e');
+  }
+  if (backupPath.isNotEmpty) {
+    try {
+      final f = File(backupPath);
+      if (await f.exists()) {
+        final saved = (await f.readAsString()).trim();
+        if (saved.isNotEmpty) {
+          try {
+            await lockStore.write(name, saved);
+          } catch (_) {}
+          return saved;
+        }
+      }
+    } catch (e) {
+      logIt('MartIQ db key backup read: $e');
+    }
+  }
+  final r = Random.secure();
+  final key = base64UrlEncode(List<int>.generate(32, (_) => r.nextInt(256)));
+  try {
+    await lockStore.write(name, key);
+  } catch (e) {
+    logIt('MartIQ db key write: $e');
+  }
+  if (backupPath.isNotEmpty) {
+    try {
+      await File(backupPath).writeAsString(key, flush: true);
+    } catch (e) {
+      logIt('MartIQ db key backup write: $e');
+    }
+  }
+  return key;
+}
+
+/// ملف SQLite عادي (مش مشفر)؟ أول ١٦ بايت هي اللي بتحكم.
+Future<bool> _isPlainDbFile(File f) async {
+  try {
+    final raf = await f.open();
+    try {
+      final head = await raf.read(_kPlainSqliteHeader.length);
+      if (head.length < _kPlainSqliteHeader.length) return false;
+      return utf8.decode(head, allowMalformed: true) == _kPlainSqliteHeader;
+    } finally {
+      await raf.close();
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
+/// ترقية الملف القديم (غير المشفر): تصدير كامل جوه ملف مشفر جديد، والتأكد إن
+/// عدد صفوف كل جدول زي ما هو، وبعد كده بس بنستبدل الملف الأصلي. أي فشل
+/// بيسيب الملف القديم زي ما هو والتطبيق بيفتحه عادي ويحاول تاني بعدين.
+Future<void> encryptDbIfPlain(String path, String key) async {
+  final bak = File('$path.plain.bak');
+  try {
+    final f0 = File(path);
+    // قفل أمان: لو الملف اختفى والنسخة القديمة موجودة (توقفنا في نص الاستبدال) نرجّعها
+    if (!await f0.exists() && await bak.exists()) {
+      await bak.rename(path);
+      logIt('MartIQ db encrypt: restored the previous file');
+    }
+    final f = File(path);
+    if (!await f.exists()) return;
+    if (!await _isPlainDbFile(f)) return;
+    final encPath = '$path.enc';
+    final encFile = File(encPath);
+    if (await encFile.exists()) await encFile.delete();
+    final counts = <String, int>{};
+    var userVersion = 0;
+    final plain = await sqlc.openDatabase(path);
+    try {
+      try {
+        final uv = await plain.rawQuery('PRAGMA user_version');
+        userVersion = ((uv.first.values.first as num?) ?? 0).toInt();
+      } catch (_) {}
+      for (final t in const ['products', 'sales', 'stock_moves', 'expenses', 'customers', 'suppliers', 'returns', 'source_products', 'product_barcodes', 'notes', 'meta']) {
+        try {
+          final r = await plain.rawQuery('SELECT COUNT(*) AS c FROM $t');
+          counts[t] = (r.first['c'] as num).toInt();
+        } catch (_) {}
+      }
+      final escPath = encPath.replaceAll("'", "''");
+      final escKey = key.replaceAll("'", "''");
+      await plain.execute("ATTACH DATABASE '$escPath' AS enc KEY '$escKey'");
+      try {
+        await plain.rawQuery("SELECT sqlcipher_export('enc')");
+      } finally {
+        await plain.execute('DETACH DATABASE enc');
+      }
+    } finally {
+      await plain.close();
+    }
+    var ok = true;
+    final check = await sqlc.openDatabase(encPath, password: key);
+    try {
+      // رقم إصدار المخطط لازم يفضل زي ما هو، وإلا الترقيات هتشتغل تاني من الصفر
+      await check.execute('PRAGMA user_version = $userVersion');
+      for (final e in counts.entries) {
+        final r = await check.rawQuery('SELECT COUNT(*) AS c FROM ${e.key}');
+        if ((r.first['c'] as num).toInt() != e.value) {
+          ok = false;
+          break;
+        }
+      }
+      final uv2 = await check.rawQuery('PRAGMA user_version');
+      if (((uv2.first.values.first as num?) ?? 0).toInt() != userVersion) ok = false;
+    } finally {
+      await check.close();
+    }
+    if (!ok) {
+      try {
+        await encFile.delete();
+      } catch (_) {}
+      logIt('MartIQ db encrypt: verification failed, keeping the old file');
+      return;
+    }
+    // الاستبدال بخطوتين: الأصل يتحول نسخة احتياطية، والمشفر ياخد مكانه
+    try {
+      if (await bak.exists()) await bak.delete();
+    } catch (_) {}
+    await f.rename(bak.path);
+    try {
+      await encFile.rename(path);
+    } catch (e) {
+      try {
+        await bak.rename(path);
+      } catch (_) {}
+      rethrow;
+    }
+    try {
+      await bak.delete();
+    } catch (_) {}
+    logIt('MartIQ db encrypted (${counts.length} tables, version $userVersion)');
+  } catch (e) {
+    logIt('MartIQ db encrypt: $e');
+  }
+}
+
 class ShopDb {
   /// الحساب الموقوف يقرا بس — أي كتابة بتترفض من هنا.
   void _ensureWritable() {
@@ -3046,9 +3227,22 @@ class ShopDb {
     return 'martiq_${sha256.convert(utf8.encode(k)).toString().substring(0, 16)}.db';
   }
 
-  Future<Database> _openDb(String path) => openDatabase(path, version: 13,
-    onCreate: (d, v) => createMartiqSchema(d),
-    onUpgrade: (d, old, current) async {
+  Future<Database> _openDb(String path) async {
+    // التست: قاعدة عادية على ffi
+    if (kPlainDbForTests) {
+      return openDatabase(path, version: 13, onCreate: (d, v) => createMartiqSchema(d), onUpgrade: _upgradeDb);
+    }
+    final key = await dbKeyFor(_accountKey);
+    await encryptDbIfPlain(path, key);
+    // التشفير فشل لأي سبب: منقفلش التطبيق على صاحبه — بنفتح الملف زي ما هو ونحاول تاني بعدين
+    if (await _isPlainDbFile(File(path))) {
+      logIt('MartIQ db: file is still plain, opening it unencrypted');
+      return openDatabase(path, version: 13, onCreate: (d, v) => createMartiqSchema(d), onUpgrade: _upgradeDb);
+    }
+    return sqlc.openDatabase(path, password: key, version: 13, onCreate: (d, v) => createMartiqSchema(d), onUpgrade: _upgradeDb);
+  }
+
+  Future<void> _upgradeDb(Database d, int old, int current) async {
       if (old < 2) {
         await d.execute('CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL)');
       }
@@ -3076,7 +3270,7 @@ class ShopDb {
           await prefs.remove(accountScopedKey('delta_initialized'));
         } catch (_) {}
       }
-    });
+  }
 
   /// نفس صيغة accountScopedKey بس بالمفتاح اللي معانا مش من الجلسة.
   String _prefKey(String base) {
