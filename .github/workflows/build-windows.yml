@@ -10,7 +10,7 @@ on:
       - pc-windows
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -169,3 +169,21 @@ jobs:
           name: MartIQ-Windows-Setup
           path: dist/MartIQ-Setup-*.exe
           retention-days: 14
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="3.4.44"
+          TAG="pc-v$VERSION"
+          EXE="dist/MartIQ-Setup-$VERSION-windows.exe"
+          ls -la "$EXE"
+          sha256sum "$EXE" || true
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create "$TAG" "$EXE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "MartIQ للويندوز $VERSION" \
+            --notes "نسخة الويندوز من MartIQ $VERSION — ملف تثبيت جاهز (Windows 10/11، 64-bit). نفس الحساب على Supabase ونفس بيانات المحل." \
+            --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,url
