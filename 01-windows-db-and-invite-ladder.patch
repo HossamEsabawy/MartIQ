@@ -1,20 +1,39 @@
 diff --git a/.github/workflows/build-windows.yml b/.github/workflows/build-windows.yml
-index 2f020f0..4c7d1b0 100644
+index 2f020f0..f646927 100644
 --- a/.github/workflows/build-windows.yml
 +++ b/.github/workflows/build-windows.yml
-@@ -40,7 +40,10 @@ jobs:
-               s = s.replace('  sqflite_sqlcipher: ^3.4.1\n',
-                             '  sqflite_sqlcipher: ^3.4.1\n  sqflite_common_ffi: ^2.4.8\n', 1)
-               s = s.replace('  sqflite_common_ffi: ^2.3.3\n', '', 1)
+@@ -33,26 +33,30 @@ jobs:
+         shell: bash
+         run: |
+           python - <<'PY'
+-          import pathlib
++          import pathlib, re
+           pub = pathlib.Path('pubspec.yaml')
+-          s = pub.read_text(encoding='utf-8')
++          # نهايات الأسطر على ويندوز بتبقى CRLF، والمطابقة النصية العادية بتفشل بصمت
++          s = pub.read_text(encoding='utf-8').replace('\r\n', '\n')
+           if 'sqflite_common_ffi: ^2.4.8' not in s:
+-              s = s.replace('  sqflite_sqlcipher: ^3.4.1\n',
+-                            '  sqflite_sqlcipher: ^3.4.1\n  sqflite_common_ffi: ^2.4.8\n', 1)
+-              s = s.replace('  sqflite_common_ffi: ^2.3.3\n', '', 1)
 -              pub.write_text(s, encoding='utf-8')
-+              # ويندوز: نسخة SQLCipher من مكتبة sqlite عشان القاعدة تتشفر فعلاً على القرص
++              s = re.sub(r'(?m)^  sqflite_sqlcipher: \^3\.4\.1[ \t]*$',
++                         '  sqflite_sqlcipher: ^3.4.1\n  sqflite_common_ffi: ^2.4.8', s, count=1)
++              s = re.sub(r'(?m)^  sqflite_common_ffi: \^2\.3\.3[ \t]*\n', '', s, count=1)
++          # ويندوز: نسخة SQLCipher من مكتبة sqlite عشان القاعدة تتشفر فعلاً على القرص
 +          if 'user_defines' not in s:
 +              s = s.rstrip() + "\n\nhooks:\n  user_defines:\n    sqlite3:\n      source: sqlcipher4\n"
++          # لو التعديل ما اتمش، البناء يفشل بدل ما يطلع نسخة بقاعدة نص صريح
++          assert 'sqflite_common_ffi: ^2.4.8' in s, 'pubspec patch failed'
++          assert 'source: sqlcipher4' in s, 'sqlcipher hook patch failed'
 +          pub.write_text(s, encoding='utf-8')
  
            m = pathlib.Path('lib/main.dart')
-           s = m.read_text(encoding='utf-8')
-@@ -50,9 +53,6 @@ jobs:
+-          s = m.read_text(encoding='utf-8')
++          s = m.read_text(encoding='utf-8').replace('\r\n', '\n')
+           if 'sqflite_ffi.dart' not in s:
+               s = s.replace("import 'guide_content.dart';",
+                             "import 'guide_content.dart';\nimport 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;", 1)
                a = "Future<void> main() async {\n  appLaunchAt = DateTime.now();\n  WidgetsFlutterBinding.ensureInitialized();"
                assert a in s, 'main() anchor not found'
                s = s.replace(a, a + "\n  // نسخة الويندوز: قاعدة SQLite عادية عبر ffi (مفيش SQLCipher على الديسكتوب)\n  if (Platform.isWindows) {\n    ffi.sqfliteFfiInit();\n    databaseFactory = ffi.databaseFactoryFfi;\n  }", 1)
