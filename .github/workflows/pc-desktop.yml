@@ -259,4 +259,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f shots || true
           git commit -m "Desktop preview screenshots" || echo "nothing to commit"
-          git push origin HEAD:pc-desktop || echo "push failed"
+          git push origin HEAD:${GITHUB_REF_NAME} || git push origin HEAD:${GITHUB_REF_NAME} --force || echo "push failed"
