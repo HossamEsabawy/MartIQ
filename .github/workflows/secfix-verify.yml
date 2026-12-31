@@ -99,7 +99,10 @@ jobs:
           sleep 30
           kill $APP_PID 2>/dev/null || true
           echo "== databases on disk"
-          DBS=$(find "$APPDATA" "$LOCALAPPDATA" -maxdepth 6 -name "*.db" 2>/dev/null | head -10)
+          APPDIR="$APPDATA/com.martiq.app"
+          echo "app dir: $APPDIR"
+          ls -la "$APPDIR" 2>/dev/null || true
+          DBS=$(find "$APPDIR" -name "*.db" 2>/dev/null | head -10)
           echo "found: $DBS"
           if [ -z "$DBS" ]; then
             echo "RESULT: NO_DB_CREATED"
