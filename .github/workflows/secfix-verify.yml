@@ -96,7 +96,16 @@ jobs:
           set -x
           ./build/windows/x64/runner/Release/martiq.exe &
           APP_PID=$!
-          sleep 30
+          sleep 25
+          # التطبيق لسه شغال؟ لو وقع يبقى فيه crash (زي خطأ الـnative asset)
+          if kill -0 $APP_PID 2>/dev/null; then
+            echo "PROCESS: ALIVE after 25s"
+          else
+            echo "PROCESS: EXITED (crashed) — see below"
+            wait $APP_PID; echo "exit code: $?"
+          fi
+          echo "== native assets in the bundle"
+          find build/windows/x64/runner/Release -maxdepth 2 -name "*.dll" | sort
           kill $APP_PID 2>/dev/null || true
           echo "== databases on disk"
           APPDIR="$APPDATA/com.martiq.app"
