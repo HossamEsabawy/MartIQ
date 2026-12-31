@@ -1,5 +1,5 @@
 diff --git a/MartIQ/lib/main.dart b/MartIQ/lib/main.dart
-index 19eaf58..52240fd 100644
+index 19eaf58..fd9f939 100644
 --- a/MartIQ/lib/main.dart
 +++ b/MartIQ/lib/main.dart
 @@ -2069,6 +2069,11 @@ DateTime appLaunchAt = DateTime.now();
@@ -59,8 +59,8 @@ index 19eaf58..52240fd 100644
 +    selectedIndex: _safeTab,
 +    onDestinationSelected: (v) { setState(() => tab = v); _drag.value = 0; },
 +    labelType: NavigationRailLabelType.all,
-+    backgroundColor: surface,
-+    indicatorColor: brandSoft,
++    backgroundColor: card,
++    indicatorColor: softFill,
 +    destinations: [for (final d in _destinations) NavigationRailDestination(icon: d.icon, selectedIcon: d.selectedIcon ?? d.icon, label: Text(d.label))],
 +  );
 +
