@@ -44,7 +44,7 @@ index 2f020f0..f646927 100644
                assert c in s, 'AppUpdater anchor not found'
                s = s.replace(c, c + "    if (Platform.isWindows) return null;\n", 1)
 diff --git a/MartIQ/lib/main.dart b/MartIQ/lib/main.dart
-index 19eaf58..b661808 100644
+index 19eaf58..254820a 100644
 --- a/MartIQ/lib/main.dart
 +++ b/MartIQ/lib/main.dart
 @@ -3050,11 +3050,15 @@ String _dbKeyNameFor(String accountKey) {
@@ -206,7 +206,74 @@ index 19eaf58..b661808 100644
    /// الوقت الموثوق اللي بنحكم بيه: أكبر (ساعة الجهاز، آخر وقت مخزّن، آخر رد سيرفر).
    DateTime get inviteTrustedNow => trustedNowOf(stored: inviteTrustedAt, lastServer: inviteServerAt);
  
-@@ -5628,7 +5722,7 @@ class AccountStore {
+@@ -5164,12 +5258,52 @@ class AccountStore {
+     await _rememberSession();
+   }
+ 
++  /// التحقق من كود الـ٦ أرقام عن طريق دالة auth-verify عندنا:
++  /// سقف محاولات لكل إيميل على السيرفر، وبيرجع الجلسة زي GoTrue بالظبط.
++  Future<void> _verifyCodeWithGuard(String email, String code, OtpType type) async {
++    // لو دالة الحماية وقعت أو اتشالت، بنرجع للتحقق المباشر عند GoTrue
++    // عشان الناس ما تتقفلش بره حساباتها. (المفتاح: وجود الدالة نفسها)
++    dynamic res;
++    try {
++      res = await Supabase.instance.client.functions.invoke('auth-verify', body: {
++        'email': email.trim(),
++        'token': code.trim(),
++        'type': type == OtpType.recovery ? 'recovery' : 'signup',
++      }).timeout(const Duration(seconds: 15));
++    } catch (e) {
++      logIt('MartIQ auth-verify fallback: $e');
++      await Supabase.instance.client.auth.verifyOTP(email: email.trim(), token: code.trim(), type: type);
++      return;
++    }
++    if (res == null) {
++      logIt('MartIQ auth-verify empty response, falling back');
++      await Supabase.instance.client.auth.verifyOTP(email: email.trim(), token: code.trim(), type: type);
++      return;
++    }
++    if (res.status >= 500) {
++      logIt('MartIQ auth-verify server error ${res.status}, falling back');
++      await Supabase.instance.client.auth.verifyOTP(email: email.trim(), token: code.trim(), type: type);
++      return;
++    }
++    final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : <String, dynamic>{};
++    if (res.status == 429) {
++      final wait = data['retry_after_seconds'] is num ? (data['retry_after_seconds'] as num).toInt() : 0;
++      _setInviteLock(wait);
++      throw Exception(wait > 0
++          ? 'محاولات كثيرة على الكود. جرّب تاني بعد ${(wait / 60).ceil()} دقيقة'
++          : 'محاولات كثيرة، جرّب بعد شوية');
++    }
++    if (res.status != 200) {
++      final msg = '${data['message'] ?? ''}'.trim();
++      throw Exception(msg.isNotEmpty ? msg : 'الكود غير صحيح');
++    }
++    final refresh = '${data['refresh_token'] ?? ''}';
++    if (refresh.isEmpty) throw Exception('تعذر تأكيد الكود، جرّب تاني');
++    await Supabase.instance.client.auth.setSession(refresh);
++  }
++
+   Future<void> confirmCode(String code) async {
+-    await Supabase.instance.client.auth.verifyOTP(
+-      email: pendingEmailAddress,
+-      token: code.trim(),
+-      type: OtpType.signup,
+-    );
++    await _verifyCodeWithGuard(pendingEmailAddress, code, OtpType.signup);
+     account = await _repo.signUp(username: pendingEmailAddress, shopName: _pendingShop.isEmpty ? pendingEmailAddress : _pendingShop, password: _pendingPassword);
+     SyncService.paused = false;
+     signedIn = true;
+@@ -5305,7 +5439,7 @@ class AccountStore {
+   Future<void> verifyRecoveryCode(String email, String code) async {
+     if (!cloudReady) throw Exception('استعادة كلمة المرور تحتاج اتصال بالإنترنت');
+     try {
+-      await Supabase.instance.client.auth.verifyOTP(type: OtpType.recovery, email: email.trim(), token: code.trim());
++      await _verifyCodeWithGuard(email.trim(), code, OtpType.recovery);
+     } on AuthException catch (e) {
+       throw Exception(SupabaseAuthRepository.friendly(e.message));
+     } catch (e) {
+@@ -5628,7 +5762,7 @@ class AccountStore {
        // ولو مفيش اتصال نقول السبب الحقيقي بدل رفض عام فوري.
        final ready = await ensureCloud(sync: false);
        if (!ready || !cloudReady) return 'تحتاج اتصالًا بالإنترنت للتحقق من الكود';
@@ -215,7 +282,7 @@ index 19eaf58..b661808 100644
        if (res is! Map) {
          // رد مش متوقع من السيرفر: مايتحسبش قبول
          logIt('MartIQ claim invite: unexpected body ${res.runtimeType}');
-@@ -5640,9 +5734,14 @@ class AccountStore {
+@@ -5640,9 +5774,14 @@ class AccountStore {
        if (v is bool) ok = v;
        reason = '${res['reason'] ?? res['message'] ?? ''}'.trim();
        if (!ok) {
@@ -230,7 +297,7 @@ index 19eaf58..b661808 100644
        inviteBlocked = false;
        inviteReason = '';
        final c = code.trim();
-@@ -5676,13 +5775,14 @@ class AccountStore {
+@@ -5676,13 +5815,14 @@ class AccountStore {
      if (code.trim().isEmpty) return {'valid': false, 'message_ar': 'اكتب كود التفعيل'};
      if (!cloudReady) return {'valid': false, 'message_ar': 'تحتاج اتصال بالإنترنت للتأكد من الكود'};
      try {
@@ -246,7 +313,7 @@ index 19eaf58..b661808 100644
        final msg = '${map['message_ar'] ?? ''}'.trim();
        return {'valid': map['valid'] == true, 'message_ar': msg, 'remaining': map['remaining']};
      } catch (e) {
-@@ -5694,11 +5794,13 @@ class AccountStore {
+@@ -5694,11 +5834,13 @@ class AccountStore {
    /// بيحجز الكود للإيميل ده قبل إنشاء الحساب، وبيرجع التوكن اللي بيمشي مع التسجيل.
    Future<Map<String, dynamic>> redeemInvite(String code, String email) async {
      try {
@@ -263,12 +330,13 @@ index 19eaf58..b661808 100644
      } catch (e) {
        logIt('MartIQ redeem invite: $e');
        return {'ok': false, 'reason': 'لا يمكن استخدام الكود الآن، حاول مرة أخرى'};
-@@ -5967,8 +6069,27 @@ class _InviteGatePageState extends State<InviteGatePage> {
+@@ -5967,8 +6109,27 @@ class _InviteGatePageState extends State<InviteGatePage> {
    final code = TextEditingController();
    bool busy = false;
    String? error;
 +  Timer? _tick;
-+
+ 
+-  @override void dispose() { code.dispose(); super.dispose(); }
 +  @override void initState() {
 +    super.initState();
 +    // عدّاد القفل: بيتحدث كل ثانية وهو شغال بس
@@ -279,8 +347,7 @@ index 19eaf58..b661808 100644
 +  }
 +
 +  @override void dispose() { _tick?.cancel(); code.dispose(); super.dispose(); }
- 
--  @override void dispose() { code.dispose(); super.dispose(); }
++
 +  static String _mmss(int s) {
 +    if (s >= 3600) {
 +      final h = s ~/ 3600, m = (s % 3600) ~/ 60;
@@ -292,7 +359,7 @@ index 19eaf58..b661808 100644
  
    Future<void> _submit() async {
      final v = code.text.trim();
-@@ -6005,9 +6126,14 @@ class _InviteGatePageState extends State<InviteGatePage> {
+@@ -6005,9 +6166,14 @@ class _InviteGatePageState extends State<InviteGatePage> {
          const SizedBox(height: 18),
          TextField(controller: code, textInputAction: TextInputAction.done, onSubmitted: (_) => _submit(), decoration: const InputDecoration(labelText: 'كود التفعيل')),
          if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(inviteReasonArabic(error!), style: TextStyle(color: danger, fontSize: 12.5))),
