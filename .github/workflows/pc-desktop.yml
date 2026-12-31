@@ -8,6 +8,7 @@ on:
     branches:
       - pc-desktop
       - pc-desktop3
+      - pc-desktop5
 
 permissions:
   contents: write
