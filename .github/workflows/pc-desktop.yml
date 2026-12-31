@@ -204,9 +204,17 @@ jobs:
             if (Test-Path $log) { Remove-Item $log -Force }
             $env:PREVIEW_TAB = "$tab"
             $p = Start-Process -FilePath $exe -PassThru
-            Start-Sleep -Seconds 20
+            Start-Sleep -Seconds 15
+            $hwnd = [IntPtr]::Zero
+            for ($i = 0; $i -lt 15; $i++) {
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              $hwnd = [W32]::FindWindow($null, "MartIQ")
+              if ($hwnd -eq [IntPtr]::Zero) { $hwnd = $p.MainWindowHandle }
+              if ($hwnd -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Seconds 2
+            }
             $alive = -not $p.HasExited
-            $hwnd = [W32]::FindWindow($null, "MartIQ")
             "$name alive=$alive hwnd=$hwnd" | Out-File -Append -Encoding utf8 shots\run.txt
             if ($hwnd -ne [IntPtr]::Zero) {
               [W32]::ShowWindow($hwnd, 9) | Out-Null
@@ -236,10 +244,10 @@ jobs:
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Seconds 3
           }
-          Shot 1920 1080 0 "home-1920x1080"
+          Shot 1024 768 0 "home-1024x768"
           Shot 1366 768 0 "home-1366x768"
-          Shot 1920 1080 1 "stock-1920x1080"
-          Shot 1366 768 3 "accounts-1366x768"
+          Shot 1024 768 1 "stock-1024x768"
+          Shot 1024 768 3 "accounts-1024x768"
           Get-ChildItem shots | Format-Table Name, Length
 
       - name: Commit the screenshots
