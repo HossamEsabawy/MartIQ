@@ -2,3 +2,7 @@ home-1920x1080 alive=True hwnd=0
 home-1366x768 alive=True hwnd=0
 stock-1920x1080 alive=True hwnd=0
 accounts-1366x768 alive=True hwnd=0
+home-1024x768 alive=True hwnd=196956
+home-1366x768 alive=True hwnd=327850
+stock-1024x768 alive=True hwnd=393386
+accounts-1024x768 alive=True hwnd=852306

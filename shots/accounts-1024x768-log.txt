@@ -1,0 +1,20 @@
+start
+DB-ERR Invalid argument(s): Couldn't resolve native function 'sqlite3_initialize' in 'package:sqlite3/src/ffi/libsqlite3.g.dart' : No asset with id 'package:sqlite3/src/ffi/libsqlite3.g.dart' found. No available native assets. Attempted to fallback to process lookup. None of the loaded modules contained the requested symbol 'sqlite3_initialize'..
+
+#0      Native._ffi_resolver.#ffiClosure0 (dart:ffi-patch/ffi_patch.dart)
+#1      Native._ffi_resolver_function (dart:ffi-patch/ffi_patch.dart:1962)
+#2      sqlite3_initialize (package:sqlite3/src/ffi/libsqlite3.g.dart)
+#3      FfiBindings.sqlite3_initialize (package:sqlite3/src/ffi/bindings.dart:202)
+#4      Sqlite3Implementation.initialize (package:sqlite3/src/implementation/sqlite3.dart:33)
+#5      Sqlite3Implementation.open (package:sqlite3/src/implementation/sqlite3.dart:50)
+#6      FfiSqlite3.open (package:sqlite3/src/ffi/implementation.dart:29)
+#7      Sqlite3Implementation.openInMemory (package:sqlite3/src/implementation/sqlite3.dart:101)
+#8      FfiSqlite3.openInMemory (package:sqlite3/src/ffi/implementation.dart:35)
+#9      windowsInit (package:sqflite_common_ffi/src/windows/setup.dart:10)
+#10     sqfliteFfiInit (package:sqflite_common_ffi/src/sqflite_ffi_io.dart:103)
+#11     main (package:martiq/preview_desktop.dart:20)
+#12     _runMain.<anonymous closure> (dart:ui/hooks.dart:430)
+#13     _delayEntrypointInvocation.<anonymous closure> (dart:isolate-patch/isolate_patch.dart:313)
+#14     _RawReceivePort._handleMessage (dart:isolate-patch/isolate_patch.dart:192)
+
+runApp ok tab=3
