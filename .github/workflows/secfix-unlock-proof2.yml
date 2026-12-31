@@ -1,0 +1,82 @@
+name: secfix-unlock-proof
+# إثبات إن كود التفعيل بيشيل قفل التجربة على ويندوز — مؤقت
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Apply the security patch (pick by content)
+        shell: bash
+        run: |
+          set -x
+          P=$(grep -l "TrialLockPage" *.patch | head -1)
+          echo "PATCH=$P"
+          test -n "$P"
+          git apply --verbose "$P"
+      - name: Windows pubspec fix
+        working-directory: MartIQ
+        shell: bash
+        run: python windows_pubspec_fix.py
+      - name: Setup Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+      - name: Runner files
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter config --enable-native-assets || true
+          flutter create --platforms=windows --org com.martiq.app .
+      - name: Build
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build windows --release 2>&1 | tail -20
+      - name: Locked device, enter the code, screenshot
+        working-directory: MartIQ
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName Microsoft.VisualBasic
+          function Shot($path) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}
+            $ps = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $ps.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, 40)
+            $bmp.Save($path, $enc, $ps)
+            Write-Output "shot $path bytes $((Get-Item $path).Length)"
+          }
+          $dir = "$env:APPDATA\com.martiq.app\martiq"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Set-Content -Path "$dir\install_id" -Value "probeunlock0001" -NoNewline
+          $p = Start-Process -FilePath ".\build\windows\x64\runner\Release\martiq.exe" -PassThru
+          Start-Sleep -Seconds 30
+          Shot "$env:RUNNER_TEMP\locked.jpg"
+          Write-Output "activating window $($p.Id)"
+          [Microsoft.VisualBasic.Interaction]::AppActivate($p.Id)
+          Start-Sleep -Seconds 2
+          [System.Windows.Forms.SendKeys]::SendWait("SECFX3M8")
+          Start-Sleep -Milliseconds 800
+          [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+          Start-Sleep -Seconds 20
+          Write-Output "process alive: $(-not $p.HasExited)"
+          Shot "$env:RUNNER_TEMP\unlocked.jpg"
+          $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:RUNNER_TEMP\unlocked.jpg"))
+          "UNLOCKSHOT-START" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+          $b64 | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+          "UNLOCKSHOT-END" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
