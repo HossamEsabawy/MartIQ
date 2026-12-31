@@ -13,8 +13,6 @@ on:
 permissions:
   contents: write
 
-# shots at 1024x768 and 1600x900 (window forced wider than the runner screen)
-
 jobs:
   build:
     runs-on: windows-latest
@@ -172,6 +170,13 @@ jobs:
           flutter build windows --release -t lib/preview_desktop.dart
           ls -la build/windows/x64/runner/Release | head -12
 
+      - name: Desktop wide goldens (1600x900 render)
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter test --update-goldens test/desktop_wide_golden_test.dart 2>&1 | tail -30
+          ls -la test/goldens/desktop_* || true
+
       - name: Screenshots
         shell: pwsh
         run: |
@@ -260,6 +265,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f shots || true
+          git add -f shots test/goldens || true
           git commit -m "Desktop preview screenshots [skip ci]" || echo "nothing to commit"
           git push origin HEAD:${GITHUB_REF_NAME} || git push origin HEAD:${GITHUB_REF_NAME} --force || echo "push failed"
