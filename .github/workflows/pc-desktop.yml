@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - pc-desktop
+      - pc-desktop3
 
 permissions:
   contents: write
