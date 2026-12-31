@@ -118,10 +118,10 @@ index 19eaf58..5d7e4b5 100644
                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
 diff --git a/MartIQ/lib/preview_desktop.dart b/MartIQ/lib/preview_desktop.dart
 new file mode 100644
-index 0000000..b84830d
+index 0000000..de1df03
 --- /dev/null
 +++ b/MartIQ/lib/preview_desktop.dart
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,102 @@
 +// معاينة الديسكتوب: الملف ده بيتضاف وقت البناء بس (مش جزء من التطبيق اللي بيتنشر).
 +// بيفتح غلاف التطبيق على قاعدة بيانات محلية مليانة بيانات تجريبية، عشان نقدر
 +// نصور الشكل على مقاسات شاشات مختلفة من غير تسجيل دخول.
@@ -131,20 +131,34 @@ index 0000000..b84830d
 +import 'main.dart' as app;
 +
 +Future<void> main() async {
-+  WidgetsFlutterBinding.ensureInitialized();
-+  sqfliteFfiInit();
-+  databaseFactory = databaseFactoryFfi;
++  final log = File('${Directory.systemTemp.path}\\martiq_preview.log');
++  void L(String m) {
++    try { log.writeAsStringSync('$m\n', mode: FileMode.append); } catch (_) {}
++  }
 +  try {
-+    Directory('${Platform.environment['USERPROFILE']}\\Documents').createSync(recursive: true);
-+  } catch (_) {}
-+  await app.ShopDb.instance.ensureFor('preview');
-+  await _seed();
-+  final tab = int.tryParse(Platform.environment['PREVIEW_TAB'] ?? '') ?? 0;
-+  runApp(MaterialApp(
-+    debugShowCheckedModeBanner: false,
-+    theme: app.martiqTheme(Brightness.light),
-+    home: app.HomePage(initialTab: tab),
-+  ));
++    L('start');
++    WidgetsFlutterBinding.ensureInitialized();
++    sqfliteFfiInit();
++    databaseFactory = databaseFactoryFfi;
++    L('ffi ok');
++    try {
++      Directory('${Platform.environment['USERPROFILE']}\\Documents').createSync(recursive: true);
++    } catch (_) {}
++    await app.ShopDb.instance.ensureFor('preview');
++    L('db ok');
++    await _seed();
++    L('seed ok');
++    final tab = int.tryParse(Platform.environment['PREVIEW_TAB'] ?? '') ?? 0;
++    runApp(MaterialApp(
++      debugShowCheckedModeBanner: false,
++      theme: app.martiqTheme(Brightness.light),
++      home: app.HomePage(initialTab: tab),
++    ));
++    L('runApp ok tab=$tab');
++  } catch (e, st) {
++    L('ERR $e\n$st');
++    rethrow;
++  }
 +}
 +
 +Future<void> _seed() async {
