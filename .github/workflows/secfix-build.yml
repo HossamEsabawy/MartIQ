@@ -1,0 +1,88 @@
+name: secfix-windows
+# بناء اختباري للتأكد من تشفير قاعدة الويندوز — من غير نشر أي release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Apply the security patch
+        shell: bash
+        run: |
+          git apply --verbose 01-windows-db-and-invite-ladder.patch
+          grep -n "source: sqlcipher4" MartIQ/pubspec.yaml || echo "NO HOOK"
+          grep -n "_openWindowsDb" MartIQ/lib/main.dart | head -3
+
+      - name: Patch pubspec and main for Windows
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib
+          pub = pathlib.Path('pubspec.yaml')
+          s = pub.read_text(encoding='utf-8')
+          if 'sqflite_common_ffi' not in s:
+              s = s.replace('  sqflite_sqlcipher: ^3.4.1\n',
+                            '  sqflite_sqlcipher: ^3.4.1\n  sqflite_common_ffi: ^2.4.8\n', 1)
+          if 'user_defines' not in s:
+              s = s.rstrip() + "\n\nhooks:\n  user_defines:\n    sqlite3:\n      source: sqlcipher4\n"
+          pub.write_text(s, encoding='utf-8')
+          m = pathlib.Path('lib/main.dart')
+          s = m.read_text(encoding='utf-8')
+          if 'sqflite_ffi.dart' not in s:
+              s = s.replace("import 'guide_content.dart';",
+                            "import 'guide_content.dart';\nimport 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;", 1)
+              a = "Future<void> main() async {\n  appLaunchAt = DateTime.now();\n  WidgetsFlutterBinding.ensureInitialized();"
+              assert a in s, 'main anchor missing'
+              s = s.replace(a, a + "\n  if (Platform.isWindows) {\n    ffi.sqfliteFfiInit();\n    databaseFactory = ffi.databaseFactoryFfi;\n  }", 1)
+              m.write_text(s, encoding='utf-8')
+          print('patched')
+          PY
+
+      - name: Setup Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+
+      - name: Runner files
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org com.martiq.app .
+
+      - name: Build
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Prove the encrypted engine is in the build
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          ls -la build/windows/x64/runner/Release
+          echo "== dll markers"
+          for f in build/windows/x64/runner/Release/*.dll; do
+            echo "-- $f"
+            ls -l "$f"
+            strings -a "$f" | grep -i -m5 -E "cipher_version|sqlcipher|PRAGMA key" || true
+          done
+          echo "== data dir"
+          ls -la build/windows/x64/runner/Release/data | head -20
+
+      - name: Upload the build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: martiq-secfix-windows
+          path: MartIQ/build/windows/x64/runner/Release
+          retention-days: 7
