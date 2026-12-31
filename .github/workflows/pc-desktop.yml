@@ -1,0 +1,251 @@
+name: Build MartIQ Windows (desktop layout)
+
+# فرع تجريبي: بيبني نسخة ويندوز بالشكل الجديد (شريط جانبي + ملء الشاشة) على قاعدة
+# secfix-windows، وبيصور الشاشات للمراجعة. مفيش أي release من هنا.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - pc-desktop
+      - pc-desktop3
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Apply the security patch
+        shell: bash
+        run: |
+          git apply --verbose 01-windows-db-and-invite-ladder.patch
+          grep -c "_openWindowsDb" MartIQ/lib/main.dart
+
+      - name: Apply the desktop layout patch
+        shell: bash
+        run: |
+          P=$(ls 02-windows-desktop-layout*.patch | head -1)
+          echo "applying $P"
+          git apply --verbose "$P"
+          grep -n "kDesktopBreakpoint" MartIQ/lib/main.dart | head -3
+
+      - name: Windows pubspec fix (dependency move + sqlcipher4 hook)
+        working-directory: MartIQ
+        shell: bash
+        run: python windows_pubspec_fix.py
+
+      - name: Setup Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+
+      - name: Windows runner files
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter config --enable-native-assets || true
+          flutter create --platforms=windows --org com.martiq.app .
+          python - <<'PY'
+          import pathlib
+          p = pathlib.Path('windows/runner/main.cpp')
+          s = p.read_text(encoding='utf-8')
+          s = s.replace('Win32Window::Size size(1280, 720);', 'Win32Window::Size size(1280, 800);')
+          s = s.replace('window.Create(L"martiq"', 'window.Create(L"MartIQ"')
+          s = s.replace('  window.SetQuitOnClose(true);', '  window.SetQuitOnClose(true);\n  ::ShowWindow(window.GetHandle(), SW_MAXIMIZE);')
+          p.write_text(s, encoding='utf-8')
+          r = pathlib.Path('windows/runner/Runner.rc')
+          t = r.read_text(encoding='utf-8')
+          for a, b in [('"FileDescription", "martiq"', '"FileDescription", "MartIQ"'),
+                       ('"ProductName", "martiq"', '"ProductName", "MartIQ"'),
+                       ('"InternalName", "martiq"', '"InternalName", "MartIQ"')]:
+              t = t.replace(a, b)
+          r.write_text(t, encoding='utf-8')
+          print('runner patched:', 'SW_MAXIMIZE' in s)
+          PY
+
+      - name: App icon
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow
+          python - <<'PY'
+          from PIL import Image
+          im = Image.open('assets/app_logo.png').convert('RGBA')
+          im.save('windows/runner/resources/app_icon.ico',
+                  sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+          print('icon ready')
+          PY
+
+      - name: Dependencies
+        working-directory: MartIQ
+        shell: bash
+        run: flutter pub get
+
+      - name: Syntax gate (fail fast)
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          set -o pipefail
+          dart analyze lib/main.dart lib/preview_desktop.dart > analyze.log 2>&1 || true
+          tail -40 analyze.log
+          if grep -q "error . " analyze.log; then echo "ANALYZE ERRORS"; exit 1; fi
+          echo "analyze clean"
+
+      - name: Build Windows release
+        working-directory: MartIQ
+        shell: bash
+        run: flutter build windows --release
+
+      - name: Build the installer
+        shell: bash
+        run: |
+          choco install innosetup --no-progress -y
+          cat > installer.iss <<'ISS'
+          #define MyAppName "MartIQ"
+          #define MyAppVersion "3.4.44"
+          #define MyAppExeName "martiq.exe"
+
+          [Setup]
+          AppId={{9F2C4B71-3A6E-4D58-9C1B-6E7A5D2F4B10}
+          AppName={#MyAppName}
+          AppVersion={#MyAppVersion}
+          AppVerName={#MyAppName} {#MyAppVersion}
+          AppPublisher=MartIQ
+          DefaultDirName={autopf}\{#MyAppName}
+          DefaultGroupName={#MyAppName}
+          DisableProgramGroupPage=yes
+          OutputDir=dist
+          OutputBaseFilename=MartIQ-Setup-{#MyAppVersion}-windows-desktop
+          SetupIconFile=MartIQ\windows\runner\resources\app_icon.ico
+          UninstallDisplayIcon={app}\{#MyAppExeName}
+          Compression=lzma2/max
+          SolidCompression=yes
+          WizardStyle=modern
+          ArchitecturesAllowed=x64
+          ArchitecturesInstallIn64BitMode=x64
+          PrivilegesRequired=lowest
+          PrivilegesRequiredOverridesAllowed=dialog
+
+          [Languages]
+          Name: "english"; MessagesFile: "compiler:Default.isl"
+          Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+
+          [Files]
+          Source: "MartIQ\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+          Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+          ISS
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer.iss
+          ls -la dist
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.4.3
+        with:
+          name: MartIQ-Windows-Desktop
+          path: dist/MartIQ-Setup-*-desktop.exe
+          retention-days: 14
+
+      - name: Build the preview exe
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter build windows --release -t lib/preview_desktop.dart
+          ls -la build/windows/x64/runner/Release | head -12
+
+      - name: Screenshots
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class W32 {
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string n);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+          }
+          "@
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "screen=$($screen.Width)x$($screen.Height)" | Out-File -Encoding utf8 shots\screen.txt
+          $log = Join-Path $env:TEMP "martiq_preview.log"
+          $env:FLUTTER_TEST = "1"
+          $exe = "$PWD\MartIQ\build\windows\x64\runner\Release\martiq.exe"
+          function Shot([int]$w, [int]$h, [int]$tab, [string]$name) {
+            if (Test-Path $log) { Remove-Item $log -Force }
+            $env:PREVIEW_TAB = "$tab"
+            $p = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Seconds 15
+            $hwnd = [IntPtr]::Zero
+            for ($i = 0; $i -lt 15; $i++) {
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              $hwnd = [W32]::FindWindow($null, "MartIQ")
+              if ($hwnd -eq [IntPtr]::Zero) { $hwnd = $p.MainWindowHandle }
+              if ($hwnd -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Seconds 2
+            }
+            $alive = -not $p.HasExited
+            "$name alive=$alive hwnd=$hwnd" | Out-File -Append -Encoding utf8 shots\run.txt
+            if ($hwnd -ne [IntPtr]::Zero) {
+              [W32]::ShowWindow($hwnd, 9) | Out-Null
+              [W32]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x0040) | Out-Null
+            }
+            Start-Sleep -Seconds 8
+            # 1) print the window itself at the requested size (works off-screen)
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            $ok = $false
+            if ($hwnd -ne [IntPtr]::Zero) { $ok = [W32]::PrintWindow($hwnd, $hdc, 2) }
+            $g.ReleaseHdc($hdc)
+            $g.Dispose()
+            $bmp.Save("$PWD\shots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            # 2) also a plain screen grab, clamped to the desktop
+            $cw = [Math]::Min($w, $screen.Width)
+            $ch = [Math]::Min($h, $screen.Height)
+            $bmp2 = New-Object System.Drawing.Bitmap($cw, $ch)
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen(0, 0, 0, 0, $bmp2.Size)
+            $bmp2.Save("$PWD\shots\$name-screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $g2.Dispose(); $bmp2.Dispose()
+            if (Test-Path $log) { Copy-Item $log "shots\$name-log.txt" }
+            Write-Host "saved $name printwindow=$ok alive=$alive"
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 3
+          }
+          Shot 1024 768 0 "home-1024x768"
+          Shot 1366 768 0 "home-1366x768"
+          Shot 1024 768 1 "stock-1024x768"
+          Shot 1024 768 3 "accounts-1024x768"
+          Get-ChildItem shots | Format-Table Name, Length
+
+      - name: Commit the screenshots
+        if: always()
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f shots || true
+          git commit -m "Desktop preview screenshots" || echo "nothing to commit"
+          git push origin HEAD:${GITHUB_REF_NAME} || git push origin HEAD:${GITHUB_REF_NAME} --force || echo "push failed"
