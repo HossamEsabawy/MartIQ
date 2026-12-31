@@ -1,0 +1,6 @@
+start
+ffi ok
+session ok key=preview
+db ok owner=preview
+seed ok
+runApp ok tab=3

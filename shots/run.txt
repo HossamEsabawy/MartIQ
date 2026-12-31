@@ -2,3 +2,15 @@ home-1024x768 alive=True hwnd=393308
 home-1366x768 alive=True hwnd=458844
 stock-1024x768 alive=True hwnd=1048756
 accounts-1024x768 alive=True hwnd=917686
+home-1024x768 alive=True hwnd=393672
+home-1024x768 requested=1024x768 actual=1024x768
+home-1600x900 alive=True hwnd=196752
+home-1600x900 requested=1600x900 actual=1044x788
+stock-1024x768 alive=True hwnd=262288
+stock-1024x768 requested=1024x768 actual=1024x768
+stock-1600x900 alive=True hwnd=328014
+stock-1600x900 requested=1600x900 actual=1044x788
+accounts-1024x768 alive=True hwnd=393566
+accounts-1024x768 requested=1024x768 actual=1024x768
+accounts-1600x900 alive=True hwnd=459102
+accounts-1600x900 requested=1600x900 actual=1044x788

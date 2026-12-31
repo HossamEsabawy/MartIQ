@@ -1,5 +1,6 @@
 start
 ffi ok
-db ok
+session ok key=preview
+db ok owner=preview
 seed ok
 runApp ok tab=1
