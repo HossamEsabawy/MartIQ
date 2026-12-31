@@ -184,6 +184,8 @@ jobs:
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
             [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string n);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
           }
           "@
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -208,8 +210,15 @@ jobs:
             $alive = -not $p.HasExited
             "$name alive=$alive hwnd=$hwnd" | Out-File -Append -Encoding utf8 shots\run.txt
             if ($hwnd -ne [IntPtr]::Zero) {
+              # النافذة بتفتح maximized، فلازم نرجّعها الأول قبل ما نحدد مقاس أكبر من الشاشة
               [W32]::ShowWindow($hwnd, 9) | Out-Null
+              Start-Sleep -Seconds 2
               [W32]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x0040) | Out-Null
+              Start-Sleep -Seconds 2
+              [W32]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x0040) | Out-Null
+              $r = New-Object W32+RECT
+              [W32]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+              "$name requested=${w}x$h actual=$($r.Right - $r.Left)x$($r.Bottom - $r.Top)" | Out-File -Append -Encoding utf8 shots\run.txt
             }
             Start-Sleep -Seconds 8
             # 1) print the window itself at the requested size (works off-screen)
@@ -236,9 +245,11 @@ jobs:
             Start-Sleep -Seconds 3
           }
           Shot 1024 768 0 "home-1024x768"
-          Shot 1366 768 0 "home-1366x768"
+          Shot 1600 900 0 "home-1600x900"
           Shot 1024 768 1 "stock-1024x768"
+          Shot 1600 900 1 "stock-1600x900"
           Shot 1024 768 3 "accounts-1024x768"
+          Shot 1600 900 3 "accounts-1600x900"
           Get-ChildItem shots | Format-Table Name, Length
 
       - name: Commit the screenshots
@@ -248,5 +259,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f shots || true
-          git commit -m "Desktop preview screenshots" || echo "nothing to commit"
+          git commit -m "Desktop preview screenshots [skip ci]" || echo "nothing to commit"
           git push origin HEAD:${GITHUB_REF_NAME} || git push origin HEAD:${GITHUB_REF_NAME} --force || echo "push failed"
