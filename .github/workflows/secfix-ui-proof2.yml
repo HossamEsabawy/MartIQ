@@ -1,0 +1,104 @@
+name: secfix-ui-proof2
+# تصوير نافذة التطبيق على عرض ١٦٠٠ (أكبر من شاشة الـrunner) عن طريق PrintWindow — مؤقت
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Apply the security patch (pick by content)
+        shell: bash
+        run: |
+          set -x
+          P=$(grep -l "TrialLockPage" *.patch | head -1)
+          echo "PATCH=$P"
+          test -n "$P"
+          git apply --verbose "$P"
+          grep -n "maxWidth: 460" MartIQ/lib/main.dart || echo "NO-MAXWIDTH-IN-PATCH"
+      - name: Windows pubspec fix
+        working-directory: MartIQ
+        shell: bash
+        run: python windows_pubspec_fix.py
+      - name: Setup Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+      - name: Runner files
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter config --enable-native-assets || true
+          flutter create --platforms=windows --org com.martiq.app .
+      - name: Build
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build windows --release 2>&1 | tail -20
+      - name: Render the locked window at 1600x900 and at the screen size
+        working-directory: MartIQ
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $src = @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class W {
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          Add-Type -TypeDefinition $src
+          function Capture($hwnd, $path) {
+            $r = New-Object W+RECT
+            [W]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+            $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            $ok = [W]::PrintWindow($hwnd, $hdc, 2)
+            $g.ReleaseHdc($hdc)
+            $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}
+            $ps = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $ps.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, 45)
+            $bmp.Save($path, $enc, $ps)
+            # هل الصورة فاضية؟ بنقيس تنوع البكسلات
+            $colors = @{}
+            for ($x = 5; $x -lt $w; $x += 40) { for ($y = 5; $y -lt $h; $y += 40) { $colors[$bmp.GetPixel($x,$y).ToArgb()] = 1 } }
+            Write-Output "capture ${w}x${h} printwindow=$ok distinct_colors=$($colors.Count) file=$path bytes=$((Get-Item $path).Length)"
+            return $colors.Count
+          }
+          $dir = "$env:APPDATA\com.martiq.app\martiq"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Set-Content -Path "$dir\install_id" -Value "probeuiprove0001" -NoNewline
+          $p = Start-Process -FilePath ".\build\windows\x64\runner\Release\martiq.exe" -PassThru
+          Start-Sleep -Seconds 25
+          $h = $p.MainWindowHandle
+          [W]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 900, 0x0040) | Out-Null
+          Start-Sleep -Seconds 5
+          $c1600 = Capture $h "$env:RUNNER_TEMP\ui1600.jpg"
+          [W]::ShowWindow($h, 3) | Out-Null
+          Start-Sleep -Seconds 3
+          $cMax = Capture $h "$env:RUNNER_TEMP\uimax.jpg"
+          foreach ($f in @("ui1600.jpg", "uimax.jpg")) {
+            $full = Join-Path $env:RUNNER_TEMP $f
+            if (Test-Path $full) {
+              $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($full))
+              "SHOT-$f-START" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+              $b64 | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+              "SHOT-$f-END" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+            }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
