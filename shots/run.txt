@@ -1,0 +1,4 @@
+home-1920x1080 alive=True hwnd=0
+home-1366x768 alive=True hwnd=0
+stock-1920x1080 alive=True hwnd=0
+accounts-1366x768 alive=True hwnd=0
