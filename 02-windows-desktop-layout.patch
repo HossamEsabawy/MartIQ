@@ -151,15 +151,16 @@ index 19eaf58..d8f528e 100644
                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
 diff --git a/MartIQ/lib/preview_desktop.dart b/MartIQ/lib/preview_desktop.dart
 new file mode 100644
-index 0000000..56168aa
+index 0000000..72764cf
 --- /dev/null
 +++ b/MartIQ/lib/preview_desktop.dart
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,115 @@
 +// معاينة الديسكتوب: الملف ده بيتضاف وقت البناء بس (مش جزء من التطبيق اللي بيتنشر).
 +// بيفتح غلاف التطبيق على قاعدة بيانات محلية مليانة بيانات تجريبية، عشان نقدر
 +// نصور الشكل على مقاسات شاشات مختلفة من غير تسجيل دخول.
 +import 'dart:io';
 +import 'package:flutter/material.dart';
++import 'package:shared_preferences/shared_preferences.dart';
 +import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 +import 'main.dart' as app;
 +
@@ -180,8 +181,14 @@ index 0000000..56168aa
 +      try {
 +        Directory('${Platform.environment['USERPROFILE']}\\Documents').createSync(recursive: true);
 +      } catch (_) {}
++      // الشاشة الرئيسية مش بتقرأ غير لما sessionKey يطابق مالك القاعدة، فبنحط
++      // جلسة وهمية اسمها preview قبل ما نفتح الواجهة.
++      final prefs = await SharedPreferences.getInstance();
++      await prefs.setString('session_email', 'preview');
++      await app.AccountStore.instance.loadLocal();
++      L('session ok key=${app.AccountStore.instance.sessionKey}');
 +      await app.ShopDb.instance.ensureFor('preview');
-+      L('db ok');
++      L('db ok owner=${app.ShopDb.instance.ownerKey}');
 +      await _seed();
 +      L('seed ok');
 +    } catch (e, st) {
