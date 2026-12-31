@@ -1,0 +1,5 @@
+start
+ffi ok
+db ok
+seed ok
+runApp ok tab=3
