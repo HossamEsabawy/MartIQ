@@ -100,6 +100,16 @@ jobs:
         shell: bash
         run: flutter pub get
 
+      - name: Syntax gate (fail fast)
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          set -o pipefail
+          dart analyze lib/main.dart lib/preview_desktop.dart > analyze.log 2>&1 || true
+          tail -40 analyze.log
+          if grep -q "error . " analyze.log; then echo "ANALYZE ERRORS"; exit 1; fi
+          echo "analyze clean"
+
       - name: Build Windows release
         working-directory: MartIQ
         shell: bash
