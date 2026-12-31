@@ -14,3 +14,15 @@ accounts-1024x768 alive=True hwnd=393566
 accounts-1024x768 requested=1024x768 actual=1024x768
 accounts-1600x900 alive=True hwnd=459102
 accounts-1600x900 requested=1600x900 actual=1044x788
+home-1024x768 alive=True hwnd=589906
+home-1024x768 requested=1024x768 actual=1024x768
+home-1600x900 alive=True hwnd=393300
+home-1600x900 requested=1600x900 actual=1044x788
+stock-1024x768 alive=True hwnd=458884
+stock-1024x768 requested=1024x768 actual=1024x768
+stock-1600x900 alive=True hwnd=655510
+stock-1600x900 requested=1600x900 actual=1044x788
+accounts-1024x768 alive=True hwnd=655380
+accounts-1024x768 requested=1024x768 actual=1024x768
+accounts-1600x900 alive=True hwnd=655444
+accounts-1600x900 requested=1600x900 actual=1044x788
