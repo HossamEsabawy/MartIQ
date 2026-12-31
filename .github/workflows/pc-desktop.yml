@@ -192,33 +192,48 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
             [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string n);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
           }
           "@
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           "screen=$($screen.Width)x$($screen.Height)" | Out-File -Encoding utf8 shots\screen.txt
-          Write-Host "screen $($screen.Width)x$($screen.Height)"
+          $log = Join-Path $env:TEMP "martiq_preview.log"
           $env:FLUTTER_TEST = "1"
           $exe = "$PWD\MartIQ\build\windows\x64\runner\Release\martiq.exe"
           function Shot([int]$w, [int]$h, [int]$tab, [string]$name) {
+            if (Test-Path $log) { Remove-Item $log -Force }
             $env:PREVIEW_TAB = "$tab"
             $p = Start-Process -FilePath $exe -PassThru
-            Start-Sleep -Seconds 12
+            Start-Sleep -Seconds 20
+            $alive = -not $p.HasExited
             $hwnd = [W32]::FindWindow($null, "MartIQ")
-            Write-Host "$name hwnd=$hwnd"
+            "$name alive=$alive hwnd=$hwnd" | Out-File -Append -Encoding utf8 shots\run.txt
             if ($hwnd -ne [IntPtr]::Zero) {
               [W32]::ShowWindow($hwnd, 9) | Out-Null
               [W32]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x0040) | Out-Null
             }
-            Start-Sleep -Seconds 6
+            Start-Sleep -Seconds 8
+            # 1) print the window itself at the requested size (works off-screen)
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            $ok = $false
+            if ($hwnd -ne [IntPtr]::Zero) { $ok = [W32]::PrintWindow($hwnd, $hdc, 2) }
+            $g.ReleaseHdc($hdc)
+            $g.Dispose()
+            $bmp.Save("$PWD\shots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            # 2) also a plain screen grab, clamped to the desktop
             $cw = [Math]::Min($w, $screen.Width)
             $ch = [Math]::Min($h, $screen.Height)
-            $bmp = New-Object System.Drawing.Bitmap($cw, $ch)
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
-            $bmp.Save("$PWD\shots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
-            $g.Dispose(); $bmp.Dispose()
-            Write-Host "saved $name ${cw}x${ch}"
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            $bmp2 = New-Object System.Drawing.Bitmap($cw, $ch)
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen(0, 0, 0, 0, $bmp2.Size)
+            $bmp2.Save("$PWD\shots\$name-screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $g2.Dispose(); $bmp2.Dispose()
+            if (Test-Path $log) { Copy-Item $log "shots\$name-log.txt" }
+            Write-Host "saved $name printwindow=$ok alive=$alive"
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Seconds 3
           }
           Shot 1920 1080 0 "home-1920x1080"
