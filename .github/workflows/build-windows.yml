@@ -1,0 +1,171 @@
+name: Build MartIQ for Windows (PC)
+
+# نسخة الويندوز بتتبني على runner ويندوز حقيقي (Flutter مش بيبني ويندوز من لينكس).
+# التعديلات الخاصة بالديسكتوب بتتحصل هنا وقت البناء بس، فكود الأندرويد في المستودع
+# مابيتغيّرش ولا بيتأثر.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - pc-windows
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          flutter --version
+
+      - name: Patch the app for Windows
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib
+          pub = pathlib.Path('pubspec.yaml')
+          s = pub.read_text(encoding='utf-8')
+          if 'sqflite_common_ffi: ^2.4.8' not in s:
+              s = s.replace('  sqflite_sqlcipher: ^3.4.1\n',
+                            '  sqflite_sqlcipher: ^3.4.1\n  sqflite_common_ffi: ^2.4.8\n', 1)
+              s = s.replace('  sqflite_common_ffi: ^2.3.3\n', '', 1)
+              pub.write_text(s, encoding='utf-8')
+
+          m = pathlib.Path('lib/main.dart')
+          s = m.read_text(encoding='utf-8')
+          if 'sqflite_ffi.dart' not in s:
+              s = s.replace("import 'guide_content.dart';",
+                            "import 'guide_content.dart';\nimport 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;", 1)
+              a = "Future<void> main() async {\n  appLaunchAt = DateTime.now();\n  WidgetsFlutterBinding.ensureInitialized();"
+              assert a in s, 'main() anchor not found'
+              s = s.replace(a, a + "\n  // نسخة الويندوز: قاعدة SQLite عادية عبر ffi (مفيش SQLCipher على الديسكتوب)\n  if (Platform.isWindows) {\n    ffi.sqfliteFfiInit();\n    databaseFactory = ffi.databaseFactoryFfi;\n  }", 1)
+              b = "  Future<Database> _openDb(String path) async {\n"
+              assert b in s, '_openDb anchor not found'
+              s = s.replace(b, b + "    if (Platform.isWindows) {\n      return openDatabase(path, version: 13, onCreate: (d, v) => createMartiqSchema(d), onUpgrade: _upgradeDb);\n    }\n", 1)
+              c = "  Future<AppReleaseInfo?> check() async {\n"
+              assert c in s, 'AppUpdater anchor not found'
+              s = s.replace(c, c + "    if (Platform.isWindows) return null;\n", 1)
+              m.write_text(s, encoding='utf-8')
+          print('patched for windows')
+          PY
+
+      - name: Windows runner files
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org com.martiq.app .
+          python - <<'PY'
+          import pathlib
+          p = pathlib.Path('windows/runner/main.cpp')
+          s = p.read_text(encoding='utf-8')
+          s = s.replace('Win32Window::Size size(1280, 720);', 'Win32Window::Size size(480, 900);')
+          s = s.replace('window.Create(L"martiq"', 'window.Create(L"MartIQ"')
+          p.write_text(s, encoding='utf-8')
+          r = pathlib.Path('windows/runner/Runner.rc')
+          t = r.read_text(encoding='utf-8')
+          for a, b in [('"FileDescription", "martiq"', '"FileDescription", "MartIQ"'),
+                       ('"ProductName", "martiq"', '"ProductName", "MartIQ"'),
+                       ('"InternalName", "martiq"', '"InternalName", "MartIQ"')]:
+              t = t.replace(a, b)
+          r.write_text(t, encoding='utf-8')
+          print('runner files ready')
+          PY
+
+      - name: App icon
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow
+          python - <<'PY'
+          from PIL import Image
+          im = Image.open('assets/app_logo.png').convert('RGBA')
+          im.save('windows/runner/resources/app_icon.ico',
+                  sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+          print('icon ready')
+          PY
+
+      - name: Dependencies
+        working-directory: MartIQ
+        shell: bash
+        run: flutter pub get
+
+      - name: Build Windows release
+        working-directory: MartIQ
+        shell: bash
+        run: flutter build windows --release
+
+      - name: Check the build output
+        working-directory: MartIQ
+        shell: bash
+        run: |
+          ls -la build/windows/x64/runner/Release
+          test -f build/windows/x64/runner/Release/martiq.exe
+
+      - name: Build the installer
+        shell: bash
+        run: |
+          choco install innosetup --no-progress -y
+          cat > installer.iss <<'ISS'
+          #define MyAppName "MartIQ"
+          #define MyAppVersion "3.4.44"
+          #define MyAppExeName "martiq.exe"
+
+          [Setup]
+          AppId={{9F2C4B71-3A6E-4D58-9C1B-6E7A5D2F4B10}
+          AppName={#MyAppName}
+          AppVersion={#MyAppVersion}
+          AppVerName={#MyAppName} {#MyAppVersion}
+          AppPublisher=MartIQ
+          DefaultDirName={autopf}\{#MyAppName}
+          DefaultGroupName={#MyAppName}
+          DisableProgramGroupPage=yes
+          OutputDir=dist
+          OutputBaseFilename=MartIQ-Setup-{#MyAppVersion}-windows
+          SetupIconFile=MartIQ\windows\runner\resources\app_icon.ico
+          UninstallDisplayIcon={app}\{#MyAppExeName}
+          Compression=lzma2/max
+          SolidCompression=yes
+          WizardStyle=modern
+          ArchitecturesAllowed=x64
+          ArchitecturesInstallIn64BitMode=x64
+          PrivilegesRequired=lowest
+          PrivilegesRequiredOverridesAllowed=dialog
+
+          [Languages]
+          Name: "english"; MessagesFile: "compiler:Default.isl"
+          Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+
+          [Files]
+          Source: "MartIQ\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+          Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+          ISS
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer.iss
+          ls -la dist
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MartIQ-Windows-Setup
+          path: dist/MartIQ-Setup-*.exe
+          retention-days: 14
