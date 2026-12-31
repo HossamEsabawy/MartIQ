@@ -29,7 +29,9 @@ jobs:
       - name: Apply the desktop layout patch
         shell: bash
         run: |
-          git apply --verbose 02-windows-desktop-layout.patch
+          P=$(ls 02-windows-desktop-layout*.patch | head -1)
+          echo "applying $P"
+          git apply --verbose "$P"
           grep -n "kDesktopBreakpoint" MartIQ/lib/main.dart | head -3
 
       - name: Patch pubspec for Windows
