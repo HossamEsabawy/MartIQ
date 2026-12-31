@@ -1,0 +1,220 @@
+diff --git a/MartIQ/lib/main.dart b/MartIQ/lib/main.dart
+index 19eaf58..52240fd 100644
+--- a/MartIQ/lib/main.dart
++++ b/MartIQ/lib/main.dart
+@@ -2069,6 +2069,11 @@ DateTime appLaunchAt = DateTime.now();
+ 
+ /// أوقات المزامنة الخلفية الثابتة (كل ٦ ساعات على الساعة، بالتوقيت المحلي للجهاز).
+ const List<int> kBackgroundSyncHours = [0, 6, 12, 18];
++
++/// الديسكتوب: من العرض ده وطالع بنستخدم شريط تنقل جانبي بدل الشريط السفلي.
++const double kDesktopBreakpoint = 900;
++/// أقصى عرض للمحتوى على الشاشات الكبيرة — الباقي بيسيب هوامش.
++const double kDesktopMaxContent = 1440;
+ const String kBackgroundSyncTask = 'martiq-sync';
+ 
+ /// المدة لحد أقرب وقت مزامنة جاي (١٢ص / ٦ص / ١٢م / ٦م).
+@@ -10426,7 +10431,7 @@ const Color kConfirmFill = Color(0xFF2C4A64);
+ // قاعدة الشرائح/التابات: غير المحدد بدون إطار، والمحدد لون واحد #2C4A64
+ const Color kChipSelected = Color(0xFF2C4A64);
+ 
+-class HomePage extends StatefulWidget { final Future<void> Function()? onSignOut; const HomePage({super.key, this.onSignOut}); @override State<HomePage> createState() => _HomePageState(); }
++class HomePage extends StatefulWidget { final Future<void> Function()? onSignOut; final int initialTab; const HomePage({super.key, this.onSignOut, this.initialTab = 0}); @override State<HomePage> createState() => _HomePageState(); }
+ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+   int tab = 0;
+   String shopName = 'MartIQ';
+@@ -10469,6 +10474,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+   void _swipeDown(DragDownDetails d) {
+     _edgeBlocked = false;
+     final w = MediaQuery.of(context).size.width;
++    // على الديسكتوب التنقل بالشريط الجانبي: سحب الماوس مش بيفتح تاب تاني
++    if (w >= kDesktopBreakpoint) { _edgeBlocked = true; return; }
+     final x = d.globalPosition.dx;
+     // الأطراف مش للتنقل: الشريط الأوسط بس
+     if (x < 24 || x > w - 24) { _edgeBlocked = true; return; }
+@@ -10582,6 +10589,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+ 
+   @override void initState() {
+     super.initState();
++    if (widget.initialTab > 0) tab = widget.initialTab;
+     WidgetsBinding.instance.addObserver(this);
+     appThemeMode.addListener(_onThemeMode);
+     LocalAlerts.instance.revision.addListener(_refreshLocalUnread);
+@@ -11047,7 +11055,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+   Widget _sidebar(BuildContext context) {
+     final w = MediaQuery.of(context).size.width;
+     return Drawer(
+-      width: w * 0.78,
++      width: min(w * 0.78, 360.0),
+       backgroundColor: bg,
+       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(left: Radius.circular(20))),
+       child: SafeArea(child: Column(children: [
+@@ -11139,6 +11147,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+     return _buildHome(context);
+   }
+ 
++  /// شريط التنقل الجانبي على الديسكتوب. في RTL أول عنصر في الصف بيقف على اليمين،
++  /// فالشريط بيطلع على يمين الشاشة زي ما هو مطلوب.
++  Widget _navRail(BuildContext context) => NavigationRail(
++    selectedIndex: _safeTab,
++    onDestinationSelected: (v) { setState(() => tab = v); _drag.value = 0; },
++    labelType: NavigationRailLabelType.all,
++    backgroundColor: surface,
++    indicatorColor: brandSoft,
++    destinations: [for (final d in _destinations) NavigationRailDestination(icon: d.icon, selectedIcon: d.selectedIcon ?? d.icon, label: Text(d.label))],
++  );
++
+   Widget _buildHome(BuildContext context) => PopScope(
+     // الرجوع: الحاسبة الأول، وبعدها أي تاب مش الرئيسية بيرجع للرئيسية،
+     // ومن الرئيسية بيقفل التطبيق. الصفحات المفتوحة فوق بتتقفل لوحدها قبل كل ده.
+@@ -11193,7 +11212,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+       // وميغطيش أي كارت أو صف أو شيبس (المخزون عنده شريط بحث بيتحسب لوحده)
+       // التابات بتتسحب بالصباع: الصفحة الحالية بتتحرك، واللي جنبها بتدخل معاها،
+       // والسحب اللي جوه جدول بيتزح على الجدول مش على الصفحة (الجدول بيكسب اللمسة).
+-      Expanded(child: GestureDetector(
++      Expanded(child: Row(children: [
++        if (MediaQuery.sizeOf(context).width >= kDesktopBreakpoint) _navRail(context),
++        Expanded(child: GestureDetector(
+         behavior: HitTestBehavior.translucent,
+         onHorizontalDragDown: _swipeDown,
+         onHorizontalDragStart: _swipeStart,
+@@ -11204,7 +11225,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+           // الصفحات بتتبني مرة واحدة كـchild ثابت، والحركة لوحدها اللي بتعيد الرسم
+           return ValueListenableBuilder<double>(
+             valueListenable: _drag,
+-            child: IndexedStack(index: _safeTab, children: _builtPages),
++            child: Center(child: ConstrainedBox(
++              constraints: const BoxConstraints(maxWidth: kDesktopMaxContent),
++              child: MediaQuery(
++                data: MediaQuery.of(context).copyWith(
++                  textScaler: MediaQuery.sizeOf(context).width >= kDesktopBreakpoint ? const TextScaler.linear(1.08) : MediaQuery.textScalerOf(context),
++                ),
++                child: IndexedStack(index: _safeTab, children: _builtPages),
++              ),
++            )),
+             builder: (_, dx, child) {
+               final peek = _peekPage;
+               return Stack(children: [
+@@ -11220,13 +11249,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Single
+               ]);
+             },
+           );
+-        })),
+-      )),
++        }})),
++      ))]),
+     ],
+     ),
+       Positioned.fill(child: CalcOverlay(open: _calcOpen, onClose: () => setState(() => _calcOpen = false))),
+     ]),
+-    bottomNavigationBar: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: NavigationBar(selectedIndex: _safeTab, onDestinationSelected: (v) { setState(() => tab = v); _drag.value = 0; }, destinations: _destinations)))));
++    bottomNavigationBar: MediaQuery.sizeOf(context).width >= kDesktopBreakpoint ? null : MediaQuery.withClampedTextScaling(maxScaleFactor: 1.0, child: NavigationBar(selectedIndex: _safeTab, onDestinationSelected: (v) { setState(() => tab = v); _drag.value = 0; }, destinations: _destinations)))));
+ }
+ 
+ /// جدول أعرض من الشاشة: شريط تمرير ظاهر على طول عشان المستخدم يعرف إن فيه
+@@ -12435,9 +12464,9 @@ class AboutPage extends StatelessWidget {
+         insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 46),
+         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+         child: ConstrainedBox(
+-          constraints: BoxConstraints(maxWidth: w - 24, maxHeight: h * 0.80),
++          constraints: BoxConstraints(maxWidth: min(w - 24, 560.0), maxHeight: h * 0.80),
+           child: SizedBox(
+-            width: w - 24,
++            width: min(w - 24, 560.0),
+             child: Column(mainAxisSize: fit ? MainAxisSize.min : MainAxisSize.max, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+             Padding(
+               padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+diff --git a/MartIQ/lib/preview_desktop.dart b/MartIQ/lib/preview_desktop.dart
+new file mode 100644
+index 0000000..b84830d
+--- /dev/null
++++ b/MartIQ/lib/preview_desktop.dart
+@@ -0,0 +1,88 @@
++// معاينة الديسكتوب: الملف ده بيتضاف وقت البناء بس (مش جزء من التطبيق اللي بيتنشر).
++// بيفتح غلاف التطبيق على قاعدة بيانات محلية مليانة بيانات تجريبية، عشان نقدر
++// نصور الشكل على مقاسات شاشات مختلفة من غير تسجيل دخول.
++import 'dart:io';
++import 'package:flutter/material.dart';
++import 'package:sqflite_common_ffi/sqflite_ffi.dart';
++import 'main.dart' as app;
++
++Future<void> main() async {
++  WidgetsFlutterBinding.ensureInitialized();
++  sqfliteFfiInit();
++  databaseFactory = databaseFactoryFfi;
++  try {
++    Directory('${Platform.environment['USERPROFILE']}\\Documents').createSync(recursive: true);
++  } catch (_) {}
++  await app.ShopDb.instance.ensureFor('preview');
++  await _seed();
++  final tab = int.tryParse(Platform.environment['PREVIEW_TAB'] ?? '') ?? 0;
++  runApp(MaterialApp(
++    debugShowCheckedModeBanner: false,
++    theme: app.martiqTheme(Brightness.light),
++    home: app.HomePage(initialTab: tab),
++  ));
++}
++
++Future<void> _seed() async {
++  final db = app.ShopDb.instance.db;
++  final now = DateTime.now();
++  String iso(DateTime d) => d.toUtc().toIso8601String();
++  final products = <List<Object>>[
++    ['1001', 'شاي العروسة 250 جرام', 42.0, 21.5, 30.0],
++    ['1002', 'سكر ناعم 1 كيلو', 18.0, 26.0, 32.0],
++    ['1003', 'زيت عافية 1 لتر', 9.0, 78.0, 92.0],
++    ['1004', 'أرز مصري 5 كيلو', 6.0, 96.0, 115.0],
++    ['1005', 'لبن جهينة 1 لتر', 24.0, 28.0, 34.0],
++    ['1006', 'مكرونة إيطاليانو 400 جرام', 55.0, 9.5, 13.0],
++    ['1007', 'صابون سائل 1 لتر', 12.0, 34.0, 45.0],
++    ['1008', 'جبنة رومي كيلو', 3.0, 210.0, 260.0],
++    ['1009', 'عصير جوافة 1 لتر', 30.0, 12.0, 17.0],
++    ['1010', 'مسحوق غسيل 2.5 كيلو', 7.0, 88.0, 105.0],
++    ['1011', 'بسكويت شاي', 64.0, 4.5, 7.0],
++    ['1012', 'مياه معدنية 1.5 لتر', 90.0, 3.0, 5.0],
++  ];
++  for (final r in products) {
++    await db.insert('products', {
++      'code': r[0], 'name': r[1], 'quantity': r[2], 'avg_cost': r[3], 'sale_price': r[4],
++      'created_at': iso(now), 'updated_at': iso(now), 'dirty': 1, 'deleted': 0,
++    }, conflictAlgorithm: ConflictAlgorithm.replace);
++  }
++  final sales = <List<Object>>[
++    ['1001', 'شاي العروسة 250 جرام', 3.0, 30.0, 21.5],
++    ['1004', 'أرز مصري 5 كيلو', 1.0, 115.0, 96.0],
++    ['1005', 'لبن جهينة 1 لتر', 6.0, 34.0, 28.0],
++    ['1008', 'جبنة رومي كيلو', 1.0, 260.0, 210.0],
++    ['1012', 'مياه معدنية 1.5 لتر', 12.0, 5.0, 3.0],
++    ['1002', 'سكر ناعم 1 كيلو', 4.0, 32.0, 26.0],
++    ['1003', 'زيت عافية 1 لتر', 2.0, 92.0, 78.0],
++    ['1011', 'بسكويت شاي', 9.0, 7.0, 4.5],
++    ['1007', 'صابون سائل 1 لتر', 1.0, 45.0, 34.0],
++    ['1009', 'عصير جوافة 1 لتر', 5.0, 17.0, 12.0],
++  ];
++  for (var i = 0; i < sales.length; i++) {
++    final r = sales[i];
++    final qty = r[2] as double;
++    final price = r[3] as double;
++    final cost = r[4] as double;
++    final revenue = qty * price;
++    final profit = revenue - qty * cost;
++    await db.insert('sales', {
++      'code': r[0], 'product_name': r[1], 'qty': qty, 'unit_price': price, 'unit_cost': cost,
++      'revenue': revenue, 'gross_profit': profit,
++      'created_at': iso(now.subtract(Duration(hours: i * 3 + 1))), 'updated_at': iso(now),
++      'dirty': 1, 'deleted': 0,
++    });
++  }
++  for (final e in <List<Object>>[
++    ['إيجار المحل', 4500.0],
++    ['كهرباء', 380.0],
++    ['نت', 220.0],
++    ['أكياس وتغليف', 145.0],
++  ]) {
++    await db.insert('expenses', {
++      'title': e[0], 'amount': e[1], 'paid': 0,
++      'created_at': iso(now), 'updated_at': iso(now), 'dirty': 1, 'deleted': 0,
++    });
++  }
++  print('preview seeded');
++}
